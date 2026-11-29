@@ -11,7 +11,7 @@
 简简单单的看直播
 </p>
 
-simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)（作者 xiaoyaocz）的修改版，以上游 1.11.7 版本为基础，依照 GPL-3.0 协议发布。在上游功能的基础上，我们实现了更多功能。
+simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)（作者 [xiaoyaocz](https://github.com/xiaoyaocz)）的修改版，以上游 1.11.7 版本为基础，依照 GPL-3.0 协议发布。在上游功能的基础上，我们实现了更多功能。
 
 ![浅色模式](/assets/screenshot_light.jpg)
 
