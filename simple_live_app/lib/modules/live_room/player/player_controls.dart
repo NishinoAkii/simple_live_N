@@ -11,6 +11,7 @@ import 'package:simple_live_app/app/capture/capture_scope.dart';
 import 'package:simple_live_app/app/capture/capture_settings.dart';
 import 'package:simple_live_app/app/capture/capture_widgets.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+import 'package:simple_live_app/app/player_drag_adjust.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/rank/live_rank_entry.dart';
@@ -482,6 +483,33 @@ Widget buildControls(
   );
 }
 
+/// 声音按钮，手机和电脑在同一个位置：电脑上点开音量条（静音时图标换成静音的）；
+/// 手机上只管静音和取消静音，音量用系统的（音量键、手势）
+Widget buildVolumeButton(LiveRoomController controller, GlobalKey key) {
+  var phone = PlayerDragAdjust.usesSystemVolume;
+  return Obx(() {
+    var muted = controller.muted.value;
+    return IconButton(
+      key: key,
+      tooltip: phone ? (muted ? "取消静音".t : "静音".t) : null,
+      onPressed: () {
+        if (phone) {
+          controller.setMuted(!muted);
+        } else {
+          controller.showVolumeSlider(key.currentContext!);
+        }
+      },
+      icon: Icon(
+        muted
+            ? Icons.volume_off
+            : (phone ? Icons.volume_up : Icons.volume_down),
+        size: 24,
+        color: Colors.white,
+      ),
+    );
+  });
+}
+
 /// 控制栏一行：左边一组占剩下的宽度，放不下时横着滑；右边一组按自己的宽度，太宽时也横着滑，
 /// 左边至少留出暂停和刷新两个按钮；最后一个按钮（全屏、退出全屏）一直露着。
 /// 电脑小窗、窄屏、字放大时都不溢出
@@ -599,23 +627,7 @@ Widget buildFullBottomBar(
         buildAssRecordIndicator(controller),
       ],
       end: [
-        Visibility(
-          visible: !Platform.isAndroid && !Platform.isIOS,
-          child: IconButton(
-            key: volumeButtonkey,
-            onPressed: () {
-              controller.showVolumeSlider(volumeButtonkey.currentContext!);
-            },
-            // 静音时（多开窗口默认静音）图标换成静音的
-            icon: Obx(
-              () => Icon(
-                controller.muted.value ? Icons.volume_off : Icons.volume_down,
-                size: 24,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ),
+        buildVolumeButton(controller, volumeButtonkey),
         TextButton(
           onPressed: () {
             showQualitesInfo(controller);
@@ -768,25 +780,7 @@ Widget buildBottomBar(
         buildAssRecordIndicator(controller),
       ],
       end: [
-        Visibility(
-          visible: !Platform.isAndroid && !Platform.isIOS,
-          child: IconButton(
-            key: volumeButtonkey,
-            onPressed: () {
-              controller.showVolumeSlider(
-                volumeButtonkey.currentContext!,
-              );
-            },
-            // 静音时（多开窗口默认静音）图标换成静音的
-            icon: Obx(
-              () => Icon(
-                controller.muted.value ? Icons.volume_off : Icons.volume_down,
-                size: 24,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ),
+        buildVolumeButton(controller, volumeButtonkey),
         Offstage(
           offstage: isPortrait,
           child: TextButton(

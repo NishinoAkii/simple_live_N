@@ -56,6 +56,10 @@ on:
         description: "Android TV"
         type: boolean
         default: true
+      linux:
+        description: "Linux (x64 tar.gz)"
+        type: boolean
+        default: true
   push:
     branches:
       - main
@@ -146,7 +150,7 @@ jobs:
         working-directory: simple_live_app
         run: |
           flutter pub get
-          flutter test test/shared_profile_test.dart test/device_secrets_test.dart test/capture_test.dart test/capture_widgets_test.dart test/capture_gif_test.dart test/app_sources_test.dart test/app_update_dialog_test.dart test/app_update_installers_test.dart test/app_update_test.dart test/app_update_windows_dryrun_test.dart test/window_pin_test.dart test/sync_lan_crypto_test.dart test/live_history_item_test.dart test/player_drag_adjust_test.dart test/sync_compat_test.dart test/catch_up_policy_test.dart test/sync_backup_format_test.dart test/danmaku_emotes_test.dart test/danmaku_screen_test.dart test/danmaku_view_mode_test.dart test/live_source_app_test.dart test/obs_bridge_test.dart test/search_test.dart test/search_text_test.dart test/search_suggest_test.dart test/search_rescue_test.dart test/search_widgets_test.dart test/account_follow_test.dart test/account_follow_pages_test.dart test/stream_tuning_test.dart test/live_source_override_app_test.dart test/webdav_auto_sync_test.dart test/webdav_addresses_test.dart test/sync_time_test.dart test/gifts_and_export_test.dart test/room_specific_settings_test.dart test/sync_vault_test.dart test/log_mask_test.dart test/chat_log_test.dart test/chat_keep_and_badges_test.dart test/danmaku_pacer_test.dart test/link_mic_tag_test.dart test/name_color_test.dart test/live_badges_test.dart test/room_stats_line_test.dart test/i18n_test.dart test/voice_room_view_test.dart test/follow_status_notify_test.dart test/debug_log_export_test.dart test/stall_slow_network_test.dart test/danmaku_dedupe_test.dart test/danmaku_delay_test.dart test/danmaku_filter_layout_test.dart test/chat_users_test.dart test/page_grid_order_test.dart test/chat_user_card_test.dart test/chat_users_sync_test.dart test/layout/chat_user_card_layout_test.dart test/category_tree_test.dart test/follow_unfollow_local_test.dart test/live_pause_quality_test.dart test/player_bars_layout_test.dart test/fullscreen_orientation_test.dart test/live_rank_test.dart test/follow_view_test.dart test/follow_view_page_test.dart test/follow_view_default_test.dart test/layout/follow_view_layout_test.dart test/layout/live_rank_layout_test.dart test/listen_mode_test.dart test/layout/listen_card_layout_test.dart test/multi_window_args_test.dart test/multi_window_layout_test.dart test/multi_window_snapshot_test.dart test/multi_window_services_test.dart test/multi_window_protocol_test.dart test/multi_window_restore_test.dart test/multi_window_settings_test.dart test/window_switcher_test.dart test/layout/multi_window_notice_layout_test.dart test/desktop_shortcuts_test.dart test/desktop_settings_page_test.dart test/window_geometry_test.dart test/gpu_preference_test.dart test/layout/desktop_settings_layout_test.dart test/history_area_test.dart test/room_notice_test.dart test/layout/room_notice_layout_test.dart test/windows_version_test.dart test/keep_typing_test.dart
+          flutter test test/shared_profile_test.dart test/device_secrets_test.dart test/capture_test.dart test/capture_widgets_test.dart test/capture_gif_test.dart test/app_sources_test.dart test/app_update_dialog_test.dart test/app_update_installers_test.dart test/app_update_test.dart test/app_update_windows_dryrun_test.dart test/window_pin_test.dart test/sync_lan_crypto_test.dart test/live_history_item_test.dart test/player_drag_adjust_test.dart test/sync_compat_test.dart test/catch_up_policy_test.dart test/sync_backup_format_test.dart test/danmaku_emotes_test.dart test/danmaku_screen_test.dart test/danmaku_view_mode_test.dart test/live_source_app_test.dart test/obs_bridge_test.dart test/search_test.dart test/search_text_test.dart test/search_suggest_test.dart test/search_rescue_test.dart test/search_widgets_test.dart test/account_follow_test.dart test/account_follow_pages_test.dart test/stream_tuning_test.dart test/live_source_override_app_test.dart test/webdav_auto_sync_test.dart test/webdav_addresses_test.dart test/sync_time_test.dart test/gifts_and_export_test.dart test/room_specific_settings_test.dart test/sync_vault_test.dart test/log_mask_test.dart test/chat_log_test.dart test/chat_keep_and_badges_test.dart test/danmaku_pacer_test.dart test/link_mic_tag_test.dart test/name_color_test.dart test/live_badges_test.dart test/room_stats_line_test.dart test/i18n_test.dart test/voice_room_view_test.dart test/follow_status_notify_test.dart test/debug_log_export_test.dart test/stall_slow_network_test.dart test/danmaku_dedupe_test.dart test/danmaku_delay_test.dart test/danmaku_filter_layout_test.dart test/chat_users_test.dart test/page_grid_order_test.dart test/chat_user_card_test.dart test/chat_users_sync_test.dart test/layout/chat_user_card_layout_test.dart test/category_tree_test.dart test/follow_unfollow_local_test.dart test/live_pause_quality_test.dart test/player_bars_layout_test.dart test/fullscreen_orientation_test.dart test/live_rank_test.dart test/follow_view_test.dart test/follow_view_page_test.dart test/follow_view_default_test.dart test/layout/follow_view_layout_test.dart test/layout/live_rank_layout_test.dart test/listen_mode_test.dart test/layout/listen_card_layout_test.dart test/multi_window_args_test.dart test/multi_window_layout_test.dart test/multi_window_snapshot_test.dart test/multi_window_services_test.dart test/multi_window_protocol_test.dart test/multi_window_restore_test.dart test/multi_window_settings_test.dart test/window_switcher_test.dart test/layout/multi_window_notice_layout_test.dart test/desktop_shortcuts_test.dart test/desktop_settings_page_test.dart test/window_geometry_test.dart test/gpu_preference_test.dart test/layout/desktop_settings_layout_test.dart test/history_area_test.dart test/room_notice_test.dart test/layout/room_notice_layout_test.dart test/windows_version_test.dart test/keep_typing_test.dart test/player_volume_test.dart
 
   windows:
     needs: meta
@@ -477,10 +481,58 @@ jobs:
           name: macos
           path: simple_live_app/build/macos/Build/Products/Release/${{ env.NAME }}.dmg
 
-  # After tests, Windows, Android and iOS pass (a failed macOS or Android TV build does not block it):
+  # Linux x64. media_kit links against the system libmpv, so the package needs the libmpv of the
+  # build system (Ubuntu 24.04: libmpv.so.2) and runs on distributions at least that new.
+  linux:
+    needs: meta
+    if: github.event_name == 'push' || inputs.linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ARTIFACT: ${{ needs.meta.outputs.prefix }}-linux-x64
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev             libstdc++-12-dev libasound2-dev libmpv-dev libepoxy-dev
+      # the jni plugin needs a JDK for its headers
+      - uses: actions/setup-java@v6
+        with:
+          distribution: "zulu"
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: simple_live_app/.fvmrc
+          cache: true
+      - name: Build
+        working-directory: simple_live_app
+        run: |
+          flutter config --enable-linux-desktop
+          flutter pub get
+          flutter build linux --release --dart-define=FORK_BUILD=${{ needs.meta.outputs.build }}
+      # the license and the third-party notices go into the package (GPL-3.0)
+      - name: Pack
+        run: |
+          bundle=simple_live_app/build/linux/x64/release/bundle
+          cp LICENSE "$bundle/LICENSE.txt"
+          cp THIRD_PARTY_NOTICES.md "$bundle/"
+          mkdir -p dist
+          cp -a "$bundle" "dist/simple_live_N"
+          tar -C dist -czf "$ARTIFACT.tar.gz" simple_live_N
+          # show which libmpv the package expects
+          readelf -d dist/simple_live_N/lib/libmedia_kit_video_plugin.so | grep -i mpv || true
+          ls -la "$ARTIFACT.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: ${{ env.ARTIFACT }}.tar.gz
+
+  # After tests, Windows, Android and iOS pass (a failed macOS, Linux or Android TV build does not block it):
   # Release "v<version>" titled with the version, notes from CHANGELOG.md, packages attached.
   release:
-    needs: [meta, test, windows, android, android_tv, ios, macos]
+    needs: [meta, test, windows, android, android_tv, ios, macos, linux]
     if: >-
       always() &&
       needs.meta.outputs.release == 'true' &&
@@ -501,7 +553,7 @@ jobs:
       - name: Pick the packages
         run: |
           mkdir packages
-          for a in android android-tv ios macos; do
+          for a in android android-tv ios macos linux; do
             [ -d "artifacts/$a" ] && cp artifacts/$a/* packages/
           done
           if [ -d artifacts/windows-signed ]; then

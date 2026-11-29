@@ -46,6 +46,15 @@ class FakePlayer extends Fake implements Player {
     playingController.add(value);
   }
 
+  /// 最后设的音量
+  double? volume;
+
+  @override
+  Future<void> setVolume(double volume) async {
+    calls.add("volume $volume");
+    this.volume = volume;
+  }
+
   @override
   Future<void> pause() async {
     calls.add("pause");

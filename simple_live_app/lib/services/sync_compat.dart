@@ -174,6 +174,8 @@ class SyncCompat {
     LocalStorageService.kWebDAVSyncOff,
     LocalStorageService.kWebDAVAutoSyncStatus,
     LocalStorageService.kWebDAVPassThrough,
+    // 播放器音量（1.27.7）：手机用系统音量，几台电脑也各调各的，同步过去会让手机没声音
+    LocalStorageService.kPlayerVolume,
     // 记住上次的清晰度、全屏方向
     LocalStorageService.kQualityRemember,
     LocalStorageService.kQualityRememberCellular,

@@ -1,0 +1,62 @@
+name: PR check
+
+# Checks every pull request: static analysis of the core library and the app, then the same
+# offline unit tests as the release build (the lists are read from build.yml, so they stay in one
+# place). The result shows up as a check on the pull request; nothing is built or published.
+
+run-name: "PR check: #${{ github.event.pull_request.number }}"
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "**/*.md"
+      - "assets/**"
+      - ".github/ISSUE_TEMPLATE/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: simple_live_app/.fvmrc
+          cache: true
+      - name: Analyze core
+        working-directory: simple_live_core
+        run: |
+          dart pub get
+          dart analyze
+      - name: Analyze app
+        working-directory: simple_live_app
+        run: |
+          flutter pub get
+          dart analyze
+      - name: Core tests
+        run: |
+          list=$(grep -m1 -E '^[[:space:]]*dart test test/' .github/workflows/build.yml | sed -E 's/^[[:space:]]*dart test //')
+          [ -n "$list" ] || { echo "::error::no core test list in build.yml"; exit 1; }
+          cd simple_live_core
+          dart test $list
+      - name: App tests
+        run: |
+          list=$(grep -m1 -E '^[[:space:]]*flutter test test/' .github/workflows/build.yml | sed -E 's/^[[:space:]]*flutter test //')
+          [ -n "$list" ] || { echo "::error::no app test list in build.yml"; exit 1; }
+          cd simple_live_app
+          flutter test $list
+      - name: Summary
+        if: always()
+        run: |
+          echo "### PR check: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Analysis of simple_live_core and simple_live_app, and the offline unit tests of build.yml." >> "$GITHUB_STEP_SUMMARY"

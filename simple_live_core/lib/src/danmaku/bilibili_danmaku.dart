@@ -191,7 +191,7 @@ class BiliBiliDanmaku implements LiveDanmaku {
         onClose?.call("和弹幕服务器断开了，正在重连".t);
       },
       onClose: (e) {
-        onClose?.call("连接弹幕服务器失败：{e}".tf({"e": e}));
+        onClose?.call(danmakuConnectFailedText(e));
       },
     );
     webScoketUtils?.connect();

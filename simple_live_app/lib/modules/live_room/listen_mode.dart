@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/log.dart';
+import 'package:simple_live_app/app/player_mute.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_playback.dart';
@@ -320,11 +321,12 @@ extension LiveRoomListen on LiveRoomController {
           pauseLive();
           break;
         case AudioFocusAction.duck:
-          player.setVolume(
-              settings.playerVolume.value * AudioFocusPolicy.duckVolume);
+          player.setVolume(muted.value
+              ? 0
+              : PlayerMute.outputVolume * AudioFocusPolicy.duckVolume);
           break;
         case AudioFocusAction.restoreVolume:
-          player.setVolume(settings.playerVolume.value);
+          player.setVolume(muted.value ? 0 : PlayerMute.outputVolume);
           break;
         case AudioFocusAction.resume:
           resumeLive();

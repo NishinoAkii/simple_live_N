@@ -11,7 +11,7 @@
 Simply watch live streams
 </p>
 
-simple_live_N is a modified version of [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) by xiaoyaocz. It is based on upstream version 1.11.7 and released under the GPL-3.0 license. On top of the upstream features, we have added many more.
+simple_live_N is a modified version of [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) by [xiaoyaocz](https://github.com/xiaoyaocz). It is based on upstream version 1.11.7 and released under the GPL-3.0 license. On top of the upstream features, we have added many more.
 
 ![Light mode](/assets/screenshot_light.jpg)
 
@@ -23,7 +23,7 @@ simple_live_N is a modified version of [Simple Live](https://github.com/xiaoyaoc
 - Speed up to catch up: when the picture falls behind, playback speeds up slightly to get close to live again.
 - Sync between devices: follows, watch history, settings and live source subscriptions sync over WebDAV or the LAN, with times converted between time zones.
 - Danmaku in picture-in-picture: the floating window on Android and iOS can show danmaku, with its own style settings.
-- Windows multi-window: up to 4 live rooms at once, with video rendered directly through Direct3D 11 for lower CPU use.
+- Windows multi-window: up to 6 live rooms at once, with video rendered directly through Direct3D 11 for lower CPU use.
 - Interface languages: Simplified Chinese, Traditional Chinese and English built in; [translations](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/README.en.md) such as Japanese and Spanish can be downloaded in the app.
 
 Twitch, Kick, YouTube and more are new too; see [Releases](https://github.com/NishinoAkii/simple_live_N/releases) for everything.
@@ -73,7 +73,7 @@ Flutter: `3.50.0`
 | Android, Android TV | Android 7.0 or later. |
 | iOS | iOS 15.0 or later. |
 | macOS | macOS 12.0 or later. |
-| Linux | Install libmpv; on Ubuntu and Debian, run `sudo apt install libmpv-dev mpv`. |
+| Linux | x64, Ubuntu 24.04, Debian 13 or a similarly recent distribution (needs libmpv.so.2). Install libmpv; on Ubuntu and Debian, run `sudo apt install libmpv-dev mpv`. Unpack the archive and run `simple_live_app`. |
 
 ## References
 

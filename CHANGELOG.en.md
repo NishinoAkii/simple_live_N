@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.27.7 (12707)
+
+### New
+
+- The player's bottom bar on phones has a sound button in the same place as the volume button on computers. Tap it to mute or unmute. Raising the system volume while muted unmutes the player.
+- When the certificate check fails while connecting to a danmaku server (for example, Twitch reports Hostname mismatch), a hint suggests checking your proxy's DNS settings.
+- New Linux build (x64, tar.gz archive). It needs libmpv installed on the system.
+
+### Fixed
+
+- Fixed the Douyu QR login failing with a login renewal error ([#3](https://github.com/NishinoAkii/simple_live_N/issues/3))
+- A low player volume set on a computer was synced to phones, leaving streams silent there, and the volume keys could not bring the sound back. On phones the player volume now follows the system volume, and the player volume is no longer synced between devices.
+
 ## 1.27.6 (12706)
 
 ### New

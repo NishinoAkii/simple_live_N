@@ -1,0 +1,91 @@
+name: Issue check
+
+# Looks at bug reports made with the form: when the version field is missing or older than the
+# latest Release, it leaves one comment asking to update (and edits that comment on later edits,
+# or removes it once the version is current). Nothing from the issue is run as code.
+#
+# Off for now: it only comments when the repository variable ISSUE_CHECK_COMMENTS is "true"
+# (Settings -> Secrets and variables -> Actions -> Variables). Until then the job is skipped.
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: issue-check-${{ github.event.issue.number }}
+
+jobs:
+  check:
+    if: github.event.issue.state == 'open' && vars.ISSUE_CHECK_COMMENTS == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const body = issue.body || "";
+            const marker = "<!-- issue-check -->";
+            // only bug reports from the form have this field
+            const field = /^###\s*版本\s*\/\s*Version\s*$/m;
+            if (!field.test(body)) {
+              return;
+            }
+            const after = body.split(field)[1] || "";
+            const value = (after.split(/^###\s/m)[0] || "").trim();
+            const parse = (text) => {
+              const m = /(\d+)\.(\d+)\.(\d+)/.exec(text || "");
+              return m ? m.slice(1, 4).map(Number) : null;
+            };
+            const older = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+            let latest;
+            try {
+              latest = (await github.rest.repos.getLatestRelease(context.repo)).data;
+            } catch (e) {
+              core.warning(`no latest release: ${e.message}`);
+              return;
+            }
+            const have = parse(value === "_No response_" ? "" : value);
+            const want = parse(latest.tag_name);
+            const version = want ? want.join(".") : latest.tag_name;
+            const link = latest.html_url;
+
+            let text = null;
+            if (!have) {
+              text = [
+                "没有读到版本号。请在“我的”页点顶部的 Simple Live N 查看版本，再编辑这个 Issue 填上。",
+                "",
+                "The version number is missing. Tap Simple Live N at the top of Me to see it, then edit this issue to add it.",
+              ].join("\n");
+            } else if (want && older(have, want) < 0) {
+              const mine = have.join(".");
+              text = [
+                `这个 Issue 填写的版本是 ${mine}，目前的最新版本是 [${version}](${link})。请先更新，问题仍然存在时在这里回复。`,
+                "",
+                `This issue says version ${mine}; the latest release is [${version}](${link}). Please update first, and reply here if the problem is still there.`,
+              ].join("\n");
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: issue.number,
+              per_page: 100,
+            });
+            const old = comments.find(
+              (c) => c.user && c.user.type === "Bot" && (c.body || "").includes(marker),
+            );
+            if (text) {
+              const full = `${marker}\n${text}`;
+              if (!old) {
+                await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: full });
+              } else if (old.body !== full) {
+                await github.rest.issues.updateComment({ ...context.repo, comment_id: old.id, body: full });
+              }
+            } else if (old) {
+              await github.rest.issues.deleteComment({ ...context.repo, comment_id: old.id });
+            }

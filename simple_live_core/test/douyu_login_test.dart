@@ -242,6 +242,100 @@ void main() {
       expect(request.headers['Referer'], 'https://www.douyu.com/');
     });
 
+    test('safeAuth 先跳到 www 的登录地址：跟着跳，登录 Cookie 在那一跳里', () async {
+      var exp = _seconds(DateTime.now()) + 7 * 24 * 3600;
+      var passport = _Passport((request) {
+        if (request.uri.path == '/lapi/passport/iframe/safeAuth') {
+          return _reply(
+            '',
+            status: 302,
+            setCookie: ['acf_did=D; Domain=.douyu.com; Path=/'],
+            location:
+                '//www.douyu.com/api/passport/login?code=one-time&loginType=safeAuth',
+          );
+        }
+        return _reply(
+          '',
+          setCookie: [
+            'acf_jwt_token=${_jwt(exp)}; Domain=.douyu.com; Path=/; HttpOnly',
+            'acf_uid=10001; Domain=.douyu.com; Path=/',
+            'acf_did=; Max-Age=0; Path=/',
+          ],
+        );
+      });
+      var cookie = await renewDouyuCookie(
+        deviceId: 'D',
+        ltp0: 'L',
+        dio: Dio()..httpClientAdapter = passport,
+      );
+      expect(DouyuCookie.expired(cookie), isFalse);
+      expect(DouyuCookie.read(cookie, 'acf_uid'), '10001');
+      // 后一跳删掉的不留
+      expect(DouyuCookie.read(cookie, 'acf_did'), isEmpty);
+      expect(passport.requests, hasLength(2));
+      var second = passport.requests.last.uri;
+      expect(second.scheme, 'https');
+      expect(second.host, 'www.douyu.com');
+      expect(second.path, '/api/passport/login');
+      expect(second.queryParameters['loginType'], 'safeAuth');
+      // 每一跳都带着凭据
+      for (var request in passport.requests) {
+        expect(request.headers['Cookie'], 'dy_did=D;LTP0=L');
+        expect(request.followRedirects, isFalse);
+      }
+    });
+
+    test('没有 acf_jwt_token 时，acf_uid 和 acf_auth 都在也算登录了', () async {
+      var passport = _Passport(
+        (_) => _reply(
+          '',
+          setCookie: ['acf_uid=1; Path=/', 'acf_auth=A; Path=/'],
+        ),
+      );
+      var cookie = await renewDouyuCookie(
+        deviceId: 'D',
+        ltp0: 'L',
+        dio: Dio()..httpClientAdapter = passport,
+      );
+      expect(DouyuCookie.read(cookie, 'acf_auth'), 'A');
+      var half = _Passport((_) => _reply('', setCookie: ['acf_uid=1; Path=/']));
+      await expectLater(
+        renewDouyuCookie(
+          deviceId: 'D',
+          ltp0: 'L',
+          dio: Dio()..httpClientAdapter = half,
+        ),
+        throwsA(isA<CoreError>()),
+      );
+    });
+
+    test('跳到斗鱼以外的地址、或者一直跳：报错，不跟过去', () async {
+      var away = _Passport(
+        (_) => _reply('', status: 302, location: 'https://example.com/login'),
+      );
+      await expectLater(
+        renewDouyuCookie(
+          deviceId: 'D',
+          ltp0: 'L',
+          dio: Dio()..httpClientAdapter = away,
+        ),
+        throwsA(isA<CoreError>()),
+      );
+      expect(away.requests, hasLength(1));
+      var loop = _Passport(
+        (_) => _reply('', status: 302, location: '/lapi/passport/iframe/safeAuth'),
+      );
+      await expectLater(
+        renewDouyuCookie(
+          deviceId: 'D',
+          ltp0: 'L',
+          dio: Dio()..httpClientAdapter = loop,
+        ),
+        throwsA(isA<CoreError>()),
+      );
+      expect(loop.requests.length, lessThanOrEqualTo(6));
+    });
+
     test('拿回来的已经过期、或者缺凭据时报错', () async {
       var stale = _Passport(
         (_) => _reply('', setCookie: ['acf_jwt_token=${_jwt(1)}; Path=/']),

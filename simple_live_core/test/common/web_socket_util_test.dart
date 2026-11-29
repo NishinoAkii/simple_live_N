@@ -6,6 +6,18 @@ import 'package:test/test.dart';
 import 'package:web_socket_channel/io.dart';
 
 void main() {
+  test('connection failure text: a certificate failure adds the DNS hint', () {
+    var plain = danmakuConnectFailedText('SocketException: refused');
+    expect(plain, '连接弹幕服务器失败：SocketException: refused');
+    var cert = danmakuConnectFailedText(
+      'WebSocketChannelException: HandshakeException: Handshake error in client '
+      '(OS Error: CERTIFICATE_VERIFY_FAILED: Hostname mismatch(handshake.cc:319))',
+    );
+    expect(cert, startsWith('连接弹幕服务器失败：WebSocketChannelException'));
+    expect(cert.split('\n'), hasLength(2));
+    expect(cert.split('\n').last, contains('DNS'));
+  });
+
   group('WebScoketUtils', () {
     test('retries failed handshakes and stops at maxReconnectTime', () async {
       var attempts = 0;

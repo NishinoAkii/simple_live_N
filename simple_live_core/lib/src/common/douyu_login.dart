@@ -9,7 +9,7 @@ import 'package:simple_live_core/src/common/core_text.dart';
 //
 // 扫码：passport.douyu.com 先发一个设备号（dy_did），再生成二维码；用户在斗鱼 App 里确认后，
 // 轮询结果里带一个确认地址，打开它时 Set-Cookie 下发长期有效的 LTP0。
-// 续期：拿 dy_did + LTP0 调 safeAuth，Set-Cookie 里就是新的登录 Cookie。登录 Cookie 里
+// 续期：拿 dy_did + LTP0 调 safeAuth，跟着它的跳转，新的登录 Cookie 在跳转后那一跳的 Set-Cookie 里。登录 Cookie 里
 // acf_jwt_token 的 exp 大约是 7 天以后，过期了再换一次，不用重新扫码；斗鱼撤销授权时只能重新扫码。
 //
 // 扫码全程用自己的 Dio 和 Cookie 表，不走共享的 HTTP 客户端，凭据不会进请求日志。
@@ -318,8 +318,14 @@ class DouyuQrLogin {
   }
 }
 
+/// safeAuth 换登录 Cookie 时最多跟几次跳转
+const int _renewHops = 6;
+
 /// 用 [deviceId]（dy_did）和 [ltp0] 换一份新的登录 Cookie。
-/// 凭据失效或斗鱼撤销了授权时抛 [CoreError]，这时要重新扫码
+///
+/// safeAuth 先回 302，跳到 www.douyu.com 的一次性登录地址，登录 Cookie（acf_*）在那一跳
+/// 的 Set-Cookie 里。所以跳转自己跟（只跟斗鱼的域名），每一跳都带着 dy_did 和 LTP0，
+/// 收到的 Cookie 合在一起。凭据失效或斗鱼撤销了授权时抛 [CoreError]，这时要重新扫码
 Future<String> renewDouyuCookie({
   required String deviceId,
   required String ltp0,
@@ -336,27 +342,46 @@ Future<String> renewDouyuCookie({
           ..validateStatus = (code) => code != null && code < 400,
       );
   var stamp = '${DateTime.now().millisecondsSinceEpoch}';
-  try {
-    var response = await client.get<String>(
-      _passport.resolve('/lapi/passport/iframe/safeAuth').toString(),
-      queryParameters: {
-        'client_id': '1',
-        't': stamp,
-        '_': stamp,
-        'callback': 'axiosJsonpCallback',
-      },
-      options: Options(
-        responseType: ResponseType.plain,
-        headers: {
-          'Referer': 'https://www.douyu.com/',
-          'Origin': 'https://passport.douyu.com',
-          'User-Agent': _ua,
-          'Cookie': 'dy_did=$deviceId;LTP0=$ltp0',
+  var uri = _passport
+      .resolve('/lapi/passport/iframe/safeAuth')
+      .replace(
+        queryParameters: {
+          'client_id': '1',
+          't': stamp,
+          '_': stamp,
+          'callback': 'axiosJsonpCallback',
         },
-      ),
-    );
-    var cookie = DouyuCookie.fromSetCookie(response.headers['set-cookie']);
-    if (cookie.isEmpty || DouyuCookie.expired(cookie)) {
+      );
+  var fields = <String, MapEntry<String, String>>{};
+  try {
+    for (var hop = 0; hop < _renewHops; hop++) {
+      if (!DouyuQrLogin._isDouyu(uri)) {
+        throw CoreError("斗鱼给的登录地址不对".t);
+      }
+      var response = await client.getUri<String>(
+        uri,
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (code) => code != null && code < 400,
+          headers: {
+            'Referer': 'https://www.douyu.com/',
+            'Origin': 'https://passport.douyu.com',
+            'User-Agent': _ua,
+            'Cookie': 'dy_did=$deviceId;LTP0=$ltp0',
+          },
+        ),
+      );
+      _collectCookies(response.headers['set-cookie'], fields);
+      var status = response.statusCode ?? 200;
+      var next = response.headers.value('location') ?? '';
+      if (status < 300 || status >= 400 || next.isEmpty) {
+        break;
+      }
+      uri = uri.resolve(next);
+    }
+    var cookie = fields.values.map((e) => '${e.key}=${e.value}').join('; ');
+    if (!_usableCookie(cookie)) {
       throw CoreError("斗鱼登录续期失败，请重新扫码登录".t);
     }
     return cookie;
@@ -367,4 +392,44 @@ Future<String> renewDouyuCookie({
       client.close(force: true);
     }
   }
+}
+
+/// 把一跳的 Set-Cookie 合进 [fields]（按小写的名字）：后来的覆盖先前的，
+/// 空值、已经过期或 Max-Age=0 的表示删除。解析不了的那条跳过
+void _collectCookies(
+  List<String>? headers,
+  Map<String, MapEntry<String, String>> fields,
+) {
+  for (var header in headers ?? const <String>[]) {
+    Cookie cookie;
+    try {
+      cookie = Cookie.fromSetCookieValue(header);
+    } catch (_) {
+      continue;
+    }
+    var key = cookie.name.toLowerCase();
+    var expires = cookie.expires;
+    var gone =
+        cookie.value.isEmpty ||
+        cookie.maxAge == 0 ||
+        (expires != null && !expires.isAfter(DateTime.now()));
+    if (gone) {
+      fields.remove(key);
+    } else {
+      fields[key] = MapEntry(cookie.name, cookie.value);
+    }
+  }
+}
+
+/// 换回来的 Cookie 能不能用：有 acf_jwt_token 时看它有没有过期；
+/// 没有时 acf_uid 和 acf_auth 都在也算登录了
+bool _usableCookie(String cookie) {
+  if (cookie.isEmpty) {
+    return false;
+  }
+  if (DouyuCookie.read(cookie, 'acf_jwt_token').isNotEmpty) {
+    return !DouyuCookie.expired(cookie);
+  }
+  return DouyuCookie.read(cookie, 'acf_uid').isNotEmpty &&
+      DouyuCookie.read(cookie, 'acf_auth').isNotEmpty;
 }

@@ -22,6 +22,7 @@ import 'package:simple_live_app/app/player_drag_adjust.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/multi_window/window_set.dart';
 import 'package:simple_live_app/app/player_lock.dart';
+import 'package:simple_live_app/app/player_mute.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/app/window_geometry.dart';
 import 'package:simple_live_app/app/window_memory.dart';
@@ -858,13 +859,26 @@ class PlayerController extends BaseController
         PlayerDanmakuMixin,
         PlayerSystemMixin,
         PlayerGestureControlMixin {
-  /// 电脑上的静音（多开窗口默认静音）：不改记住的音量，取消时回到原来的音量
+  /// 静音（电脑上多开窗口默认静音；手机上播放器底栏的声音按钮）：不改记住的音量，
+  /// 取消时回到原来的音量（手机上是开满，音量由系统管）
   final RxBool muted = false.obs;
 
   void setMuted(bool value) {
     muted.value = value;
-    player.setVolume(
-        value ? 0 : AppSettingsController.instance.playerVolume.value);
+    player.setVolume(value ? 0 : PlayerMute.outputVolume);
+  }
+
+  /// 手机上的系统音量：静音时调大了（音量键、手势）就取消静音
+  StreamSubscription<double>? _systemVolume;
+  double? _lastSystemVolume;
+
+  @visibleForTesting
+  void onSystemVolume(double value) {
+    var before = _lastSystemVolume;
+    _lastSystemVolume = value;
+    if (muted.value && PlayerMute.unmutesOnSystemVolume(before, value)) {
+      setMuted(false);
+    }
   }
 
   /// 现在用的声音输出设备（mpv 的 audio-device 名字，auto 是默认设备）
@@ -915,8 +929,15 @@ class PlayerController extends BaseController
     initStream();
     // 进了全屏才认出视频是竖的（或横的）：再转一次
     _orientationWorker = ever<bool>(isVertical, (_) => orienter.videoChanged());
-    //设置音量
-    player.setVolume(AppSettingsController.instance.playerVolume.value);
+    //设置音量（手机上开满，音量由系统管）
+    player.setVolume(PlayerMute.outputVolume);
+    if (PlayerDragAdjust.usesSystemVolume) {
+      try {
+        _systemVolume = VolumeController.instance.addListener(onSystemVolume);
+      } catch (e) {
+        Log.logPrint(e);
+      }
+    }
     super.onInit();
   }
 
@@ -1106,6 +1127,7 @@ class PlayerController extends BaseController
     }
     disposeStream();
     disposeDanmakuController();
+    await _systemVolume?.cancel();
     await resetSystem();
     ActivePlayers.remove(player);
     await player.dispose();

@@ -3,6 +3,16 @@ import 'dart:async';
 import 'package:web_socket_channel/io.dart';
 import 'package:simple_live_core/src/common/core_text.dart';
 
+/// 连不上弹幕服务器时给用户看的话。证书校验没有通过（如 Hostname mismatch）时多半是
+/// DNS 被污染、连到了别的服务器，补一句提示
+String danmakuConnectFailedText(Object error) {
+  var text = "连接弹幕服务器失败：{e}".tf({"e": error});
+  if (!"$error".contains("CERTIFICATE_VERIFY_FAILED")) {
+    return text;
+  }
+  return "$text\n${"证书校验没有通过，常见原因是 DNS 被污染，请检查代理的 DNS 设置".t}";
+}
+
 enum SocketStatus { connected, failed, closed }
 
 typedef WebSocketConnector =

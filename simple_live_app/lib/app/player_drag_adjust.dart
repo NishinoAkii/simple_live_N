@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:simple_live_app/app/custom_throttle.dart';
@@ -7,7 +8,12 @@ import 'package:simple_live_app/app/log.dart';
 
 /// 播放画面上竖向滑动调亮度和音量的公共部分
 class PlayerDragAdjust {
-  static bool get _mobile => Platform.isAndroid || Platform.isIOS;
+  static bool get _mobile =>
+      debugMobile ?? (Platform.isAndroid || Platform.isIOS);
+
+  /// 测试里当成手机（true）或电脑（false），null 时看真的平台
+  @visibleForTesting
+  static bool? debugMobile;
 
   /// 手机平板都算；电脑上只有手指和触控笔算，鼠标拖动不调
   static bool accepts(PointerDeviceKind? kind) =>

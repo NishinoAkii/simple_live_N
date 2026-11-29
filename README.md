@@ -73,7 +73,7 @@ Flutter: `3.50.0`
 | Android、Android TV | Android 7.0 或更高版本。 |
 | iOS | iOS 15.0 或更高版本。 |
 | macOS | macOS 12.0 或更高版本。 |
-| Linux | 需要安装 libmpv，Ubuntu 和 Debian 可执行 `sudo apt install libmpv-dev mpv`。 |
+| Linux | x64，Ubuntu 24.04、Debian 13 或同等较新的发行版（需要 libmpv.so.2）。需要安装 libmpv，Ubuntu 和 Debian 可执行 `sudo apt install libmpv-dev mpv`。解压后运行其中的 `simple_live_app`。 |
 
 ## 参考及引用
 

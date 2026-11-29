@@ -7,16 +7,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        提交前请先看[常见问题和排查方法](https://github.com/NishinoAkii/simple_live_N/issues/2)，搜索已有的 Issue，并确认用的是[最新版本](https://github.com/NishinoAkii/simple_live_N/releases)。直播源（`.live.js`）的问题请到 [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues) 提交，使用方法的问题请到 [Discussions](https://github.com/NishinoAkii/simple_live_N/discussions) 提问。
+        请先更新到[最新版本](https://github.com/NishinoAkii/simple_live_N/releases)，并看一下[常见问题](https://github.com/NishinoAkii/simple_live_N/issues/2)。直播源（`.live.js`）的问题请到 [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues) 提交。
 
-        Please read the [common problems and troubleshooting](https://github.com/NishinoAkii/simple_live_N/issues/2), search existing issues, and make sure you are on the [latest release](https://github.com/NishinoAkii/simple_live_N/releases). Problems with a live source (`.live.js`) belong in [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues); how-to questions belong in [Discussions](https://github.com/NishinoAkii/simple_live_N/discussions).
+        Please update to the [latest release](https://github.com/NishinoAkii/simple_live_N/releases) and check the [common problems](https://github.com/NishinoAkii/simple_live_N/issues/2) first. Live source (`.live.js`) problems go to [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues).
 
   - type: input
     id: version
     attributes:
       label: "版本 / Version"
       description: "在“我的”页点顶部的 Simple Live N 查看 / Tap Simple Live N at the top of Me"
-      placeholder: "1.24.0（12400） b12-2f512f0"
+      placeholder: "1.27.7（12707）"
     validations:
       required: true
 
@@ -37,60 +37,29 @@ body:
       required: true
 
   - type: input
-    id: device
-    attributes:
-      label: "系统版本和设备 / OS version and device"
-      placeholder: "Android 14, Pixel 7 / Windows 11 24H2"
-
-  - type: input
     id: room
     attributes:
       label: "直播平台和直播间 / Platform and room"
-      description: "出问题的平台，以及房间号或链接（如有） / The platform, and the room ID or link if any"
       placeholder: "虎牙 333003 / twitch.tv/name"
 
   - type: textarea
     id: description
     attributes:
       label: "问题描述 / What happened"
+      description: "怎样操作后出现，以及期望的结果 / What you did, what happened and what you expected"
     validations:
       required: true
 
   - type: textarea
-    id: steps
+    id: attachments
     attributes:
-      label: "重现步骤 / Steps to reproduce"
-      placeholder: |
-        1.
-        2.
-        3.
-    validations:
-      required: true
-
-  - type: textarea
-    id: expected
-    attributes:
-      label: "期望结果 / Expected behavior"
-
-  - type: textarea
-    id: logs
-    attributes:
-      label: "日志 / Logs"
-      description: "在“我的 → 其他设置”中开启“调试模式”，重现问题后点“导出日志”，把文件拖到这里。导出的日志会隐藏账号和 Cookie，上传前仍请检查一遍 / Turn on Debug mode under Me → Other settings, reproduce the problem, then use Export logs and drop the file here. Accounts and cookies are masked, but please check before uploading."
-
-  - type: textarea
-    id: screenshots
-    attributes:
-      label: "截图或录屏 / Screenshots or recording"
+      label: "日志或截图 / Logs or screenshots"
+      description: "日志：在“我的 → 其他设置”中开启“调试模式”，重现问题后点“导出日志”，把文件拖到这里 / Logs: turn on Debug mode under Me → Other settings, reproduce the problem, then use Export logs and drop the file here"
 
   - type: checkboxes
     id: checks
     attributes:
       label: "确认 / Checklist"
       options:
-        - label: "已搜索过已有的 Issue，没有重复 / I searched the existing issues"
-          required: true
-        - label: "用的是最新版本 / I am on the latest release"
-          required: true
         - label: "内容里没有账号、Cookie、密码等个人信息 / No accounts, cookies or passwords are included"
           required: true
