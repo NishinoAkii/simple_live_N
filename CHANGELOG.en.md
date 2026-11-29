@@ -6,7 +6,7 @@
 
 - The player's bottom bar on phones has a sound button in the same place as the volume button on computers. Tap it to mute or unmute. Raising the system volume while muted unmutes the player.
 - When the certificate check fails while connecting to a danmaku server (for example, Twitch reports Hostname mismatch), a hint suggests checking your proxy's DNS settings.
-- New Linux build (x64, tar.gz archive). It needs libmpv installed on the system.
+- Added the missing Linux package (x64, tar.gz archive). It needs libmpv installed on the system.
 
 ### Fixed
 
