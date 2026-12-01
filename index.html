@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simple_live_N：Simple Live 修改版，跨平台看直播</title>
+<meta name="description" content="simple_live_N 是 Simple Live 的修改版，依照 GPL-3.0 发布，永久免费。支持虎牙、斗鱼、哔哩哔哩、抖音、Twitch、Kick、YouTube 直播，以及直播源订阅、多设备同步和多语言界面；提供 Android、Android TV、iOS、Windows、macOS 和 Linux 版本。">
+<link rel="canonical" href="https://nishinoakii.github.io/simple_live_N/">
+<link rel="alternate" hreflang="zh-CN" href="https://nishinoakii.github.io/simple_live_N/">
+<link rel="alternate" hreflang="en" href="https://nishinoakii.github.io/simple_live_N/en/">
+<link rel="alternate" hreflang="x-default" href="https://nishinoakii.github.io/simple_live_N/">
+<link rel="icon" href="assets/logo.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="simple_live_N：Simple Live 修改版">
+<meta property="og:description" content="跨平台看直播：虎牙、斗鱼、哔哩哔哩、抖音、Twitch、Kick、YouTube，支持直播源订阅和多设备同步。">
+<meta property="og:url" content="https://nishinoakii.github.io/simple_live_N/">
+<meta property="og:image" content="https://nishinoakii.github.io/simple_live_N/assets/screenshot_n_home.jpg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "simple_live_N",
+  "alternateName": "Simple Live 修改版",
+  "description": "Simple Live 的修改版，跨平台看直播，支持直播源订阅、多设备同步和多语言界面。",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Android, Android TV, iOS, Windows, macOS, Linux",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "url": "https://nishinoakii.github.io/simple_live_N/",
+  "downloadUrl": "https://github.com/NishinoAkii/simple_live_N/releases",
+  "codeRepository": "https://github.com/NishinoAkii/simple_live_N",
+  "isBasedOn": "https://github.com/xiaoyaocz/dart_simple_live",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
+}
+</script>
+<style>
+:root {
+  --bg: #f7f8fa; --card: #ffffff; --text: #1f2329; --muted: #5c6370;
+  --line: #e3e6ea; --accent: #1e6fd9; --accent-text: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a; --card: #1e2125; --text: #e6e8eb; --muted: #a0a7b1;
+    --line: #30343a; --accent: #5b9cf0; --accent-text: #0d1117;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+main { max-width: 860px; margin: 0 auto; padding: 32px 16px 48px; }
+header { text-align: center; padding: 16px 0 8px; }
+header img { width: 96px; height: 96px; }
+h1 { margin: 12px 0 4px; font-size: 2rem; }
+.tagline { margin: 0; color: var(--muted); }
+.lang { text-align: right; font-size: .9rem; }
+.free { margin: 16px auto 0; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin: 24px 0 8px; }
+.btn {
+  display: inline-block; padding: 10px 20px; border-radius: 8px; text-decoration: none;
+  border: 1px solid var(--line); color: var(--text); background: var(--card);
+}
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px 24px; margin: 20px 0; }
+h2 { margin: 0 0 12px; font-size: 1.25rem; }
+ul { margin: 0; padding-left: 1.3em; }
+li + li { margin-top: 6px; }
+a { color: var(--accent); }
+.shot { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+th, td { text-align: left; vertical-align: top; padding: 8px 6px; border-top: 1px solid var(--line); }
+th { white-space: nowrap; padding-right: 16px; }
+p { margin: 0 0 10px; }
+p:last-child { margin-bottom: 0; }
+footer { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 32px; }
+</style>
+</head>
+<body>
+<main>
+<div class="lang">简体中文 | <a href="en/" hreflang="en">English</a></div>
+<header>
+  <img src="assets/logo.png" alt="simple_live_N 图标" width="96" height="96">
+  <h1>simple_live_N</h1>
+  <p class="tagline">简简单单的看直播</p>
+  <p class="free">本应用永久免费。</p>
+</header>
+
+<div class="actions">
+  <a class="btn primary" href="https://github.com/NishinoAkii/simple_live_N/releases/latest">下载最新版本</a>
+  <a class="btn" href="https://github.com/NishinoAkii/simple_live_N">GitHub 仓库</a>
+  <a class="btn" href="https://github.com/NishinoAkii/simple_live_N-sources">直播源订阅</a>
+</div>
+
+<section>
+  <h2>简介</h2>
+  <p>simple_live_N 是 <a href="https://github.com/xiaoyaocz/dart_simple_live">Simple Live</a>（作者 <a href="https://github.com/xiaoyaocz">xiaoyaocz</a>）的修改版，以上游 1.11.7 版本为基础，依照 GPL-3.0 协议发布。在上游功能的基础上，本项目新增了以下功能，并兼容 Simple Live 的观看数据。</p>
+</section>
+
+<section>
+  <h2>主要新功能</h2>
+  <ul>
+    <li><a href="https://github.com/NishinoAkii/simple_live_N-sources">直播源订阅</a>：每个平台由一个脚本接入，脚本更新后无需重新安装 App；“全部更新”可一次检查并更新所有订阅中的直播源。</li>
+    <li>清晰度与登录：可选择获取清晰度和播放地址时是否使用登录账号，登录后可观看需要登录的清晰度；平台实际提供的清晰度与所选不同时，聊天区会显示提示。YouTube 直播支持 1440p 和 4K。</li>
+    <li>追帧加速：画面落后时适当提高播放速度，使画面接近实时。</li>
+    <li>多设备同步：关注、观看记录、设置和直播源订阅通过 WebDAV 或局域网同步，不同时区的设备之间按本机时区换算时间。</li>
+    <li>画中画弹幕：Android 和 iOS 的画中画小窗中也可显示弹幕，弹幕样式可单独设置。</li>
+    <li>Windows 多窗口：最多同时打开 6 个直播间，视频由 Direct3D 11 直接渲染，CPU 占用更低。</li>
+    <li>多语言界面：内置简体中文、繁体中文和英文，日语、西班牙语等翻译可在 App 内下载。</li>
+  </ul>
+</section>
+
+<section>
+  <img class="shot" src="assets/screenshot_n_home.jpg" alt="simple_live_N 首页截图" width="1264" height="761" loading="lazy">
+</section>
+
+<section>
+  <h2>支持的直播平台</h2>
+  <ul>
+    <li>虎牙直播</li>
+    <li>斗鱼直播</li>
+    <li>哔哩哔哩直播</li>
+    <li>抖音直播</li>
+    <li>Twitch、Kick、YouTube（新安装时默认隐藏，可在“主页设置”的平台列表中开启）</li>
+    <li>其他平台可通过直播源订阅接入</li>
+  </ul>
+</section>
+
+<section>
+  <h2>支持的系统</h2>
+  <table>
+    <tr><th>Android、Android TV</th><td>Android 7.0 或更高版本。</td></tr>
+    <tr><th>iOS</th><td>iOS 15.0 或更高版本。</td></tr>
+    <tr><th>Windows</th><td>Windows 10 或更高版本（64 位）；Windows 7 SP1（64 位）请使用单独的 Windows 7 安装包。</td></tr>
+    <tr><th>macOS</th><td>macOS 12.0 或更高版本。</td></tr>
+    <tr><th>Linux</th><td>x64，Ubuntu 24.04、Debian 13 或同等较新的发行版（需要 libmpv.so.2）。</td></tr>
+  </table>
+  <p style="margin-top:10px">各系统的详细要求见 <a href="https://github.com/NishinoAkii/simple_live_N#运行要求">README</a>，各版本的更新内容见 <a href="https://github.com/NishinoAkii/simple_live_N/releases">Releases</a>。</p>
+</section>
+
+<section>
+  <h2>声明</h2>
+  <p>本项目是个人自用的修改版。</p>
+  <p>本项目的所有功能都是基于互联网上公开的资料开发。</p>
+  <p>本项目不提供网络代理或任何网络访问服务。部分平台在某些地区无法直接访问，需要自行解决网络连接。</p>
+  <p>本项目仅用于学习交流编程技术，严禁将本项目用于商业目的。如有任何商业行为，均与本项目无关。</p>
+  <p>如果本项目存在侵犯您的合法权益的情况，请及时与开发者联系，开发者将会及时删除有关内容。</p>
+</section>
+
+<footer>
+  依照 <a href="https://github.com/NishinoAkii/simple_live_N/blob/main/LICENSE">GPL-3.0</a> 发布 · 基于 <a href="https://github.com/xiaoyaocz/dart_simple_live">xiaoyaocz/dart_simple_live</a>
+</footer>
+</main>
+</body>
+</html>
