@@ -2,6 +2,8 @@
 
 import 'dart:convert';
 
+import 'package:simple_live_core/src/common/core_log.dart';
+import 'package:simple_live_core/src/common/play_login.dart';
 import 'package:simple_live_core/src/model/live_anchor_item.dart';
 import 'package:simple_live_core/src/model/live_category.dart';
 import 'package:simple_live_core/src/model/live_message.dart';
@@ -244,29 +246,90 @@ dynamic _jsonOrNull(dynamic v) {
   }
 }
 
+/// qualities() 的结果：有名字的项时没有名字的丢掉；全都没有名字时按位置起名
+/// （只有一项为“默认”，否则“清晰度 1”“清晰度 2”…），免得这个源放不了。
+/// 重名的后面加“（2）”“（3）”区分。名字改过的项 data 包成 [ScriptRenamedData]，
+/// 交回 playUrls 的仍是脚本的原名。audioOnly: true 为只有声音的一档
 List<LivePlayQuality> scriptQualities(dynamic v) {
-  var list = scriptList(v, "qualities()");
+  var list = [
+    for (var e in scriptList(v, "qualities()"))
+      scriptMap(e, "qualities() 的每一项".t),
+  ];
+  var nameless = list
+      .where((m) => scriptString(m["name"]).trim().isEmpty)
+      .length;
+  var named = list.length - nameless;
+  if (nameless > 0) {
+    CoreLog.w(
+      named > 0
+          ? "qualities() 有 $nameless 项没有名字，已丢掉"
+          : "qualities() 的 $nameless 项都没有名字，按位置起名",
+    );
+  }
   var result = <LivePlayQuality>[];
+  var names = <String>{};
   for (var i = 0; i < list.length; i++) {
-    var m = scriptMap(list[i], "qualities() 的每一项".t);
+    var m = list[i];
+    var original = scriptString(m["name"]).trim();
+    var name = original;
+    if (name.isEmpty) {
+      if (named > 0) continue;
+      name = list.length == 1 ? "默认".t : "清晰度 {n}".tf({"n": i + 1});
+    }
+    var unique = name;
+    for (var n = 2; names.contains(unique); n++) {
+      unique = "$name（$n）";
+    }
+    names.add(unique);
+    var data = m["data"];
     result.add(
       LivePlayQuality(
-        quality: scriptString(m["name"]),
-        data: m["data"],
+        quality: unique,
+        data: unique == original ? data : ScriptRenamedData(data, original),
         sort: m["sort"] == null ? i : scriptInt(m["sort"]),
+        audioOnly: scriptBool(m["audioOnly"]),
       ),
     );
   }
   return result;
 }
 
+/// 交给脚本的清晰度：name 为脚本自己给的原名，data 为脚本给的 data
 Map<String, dynamic> scriptQualityArg(LivePlayQuality quality) {
   var data = quality.data;
+  var name = quality.quality;
+  if (data is ScriptQualityData) {
+    name = data.name ?? name;
+    data = data.data;
+  } else if (data is ScriptRenamedData) {
+    name = data.name;
+    data = data.data;
+  } else {
+    data = _jsonSafe(data);
+  }
   return {
-    "name": quality.quality,
-    "data": data is ScriptQualityData ? data.data : _jsonSafe(data),
+    "name": name,
+    "data": data,
     "sort": quality.sort,
+    if (quality.audioOnly) "audioOnly": true,
   };
+}
+
+/// 名字和脚本给的不一样的清晰度（重名加了序号、没有名字按位置起的）的 data：
+/// 记下脚本的原名，交回 playUrls、比较 servedQuality 时用它
+class ScriptRenamedData {
+  /// 脚本给的 data
+  final dynamic data;
+
+  /// 脚本给的名字（去掉首尾空白；没有名字时为空字符串）
+  final String name;
+
+  const ScriptRenamedData(this.data, this.name);
+
+  dynamic toJson() => _jsonSafe(data);
+
+  @override
+  String toString() => jsonEncode(_jsonSafe(data));
 }
 
 /// 内置平台的清晰度交给修正脚本时的样子（§9）：data 为内置代码的格式（能转成 JSON 时），builtIn: true
@@ -274,6 +337,7 @@ Map<String, dynamic> scriptBuiltInQualityArg(LivePlayQuality quality) => {
   "name": quality.quality,
   "data": _jsonOrNull(quality.data),
   "sort": quality.sort,
+  if (quality.audioOnly) "audioOnly": true,
   "builtIn": true,
 };
 
@@ -285,7 +349,21 @@ class ScriptQualityData {
   /// 哪个源给的（"js:<key>"）
   final String source;
 
-  const ScriptQualityData(this.data, this.source);
+  /// 在脚本列表里同类（有画面 / 只有声音）的第几个、共几个：
+  /// 没有同名的内置清晰度时按这个位置换
+  final int index;
+  final int count;
+
+  /// 脚本给的原名（和显示的名字不一样时，见 [ScriptRenamedData]），一样时为 null
+  final String? name;
+
+  const ScriptQualityData(
+    this.data,
+    this.source, {
+    this.index = 0,
+    this.count = 0,
+    this.name,
+  });
 
   @override
   String toString() => jsonEncode(_jsonSafe(data));
@@ -339,7 +417,10 @@ List<LiveEmote>? scriptEmotes(dynamic v, String message) {
 bool _httpUrl(String url) =>
     url.startsWith("https://") || url.startsWith("http://");
 
-LivePlayUrl scriptPlayUrl(dynamic v, String what) {
+/// playUrls() / avPlayerUrls() 的结果。servedQuality：平台实际给的那一档的名字，
+/// 和 [requested]（请求的名字，脚本的原名）相同或为空时不算；servedNote 只和
+/// servedQuality 一起用，写的是 [PlayLogin.offNote] 时换成界面语言的
+LivePlayUrl scriptPlayUrl(dynamic v, String what, {String? requested}) {
   if (v is List) {
     return LivePlayUrl(
       urls: v.map(scriptString).where((e) => e.isNotEmpty).toList(),
@@ -353,12 +434,18 @@ LivePlayUrl scriptPlayUrl(dynamic v, String what) {
       if (value != null) headers[k.toString()] = value.toString();
     });
   }
+  var served = scriptString(m["servedQuality"]).trim();
+  if (served == requested) served = "";
+  var note = scriptString(m["servedNote"]).trim();
+  if (note == PlayLogin.offNote) note = PlayLogin.offNote.t;
   return LivePlayUrl(
     urls: scriptList(
       m["urls"],
       "urls",
     ).map(scriptString).where((e) => e.isNotEmpty).toList(),
     headers: headers.isEmpty ? null : headers,
+    servedQuality: served.isEmpty ? null : served,
+    servedNote: served.isEmpty || note.isEmpty ? null : note,
   );
 }
 

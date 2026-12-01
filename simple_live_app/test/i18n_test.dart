@@ -41,6 +41,33 @@ void main() {
       expect("关注##verb".t, "follow");
     });
 
+    test("清晰度的名字：整个有译文用译文，否则只换开头的词，后面的码率、分辨率照旧", () {
+      // 简体中文：原样
+      expect(qualityName("蓝光4M"), "蓝光4M");
+      expect(qualityName("原画"), "原画");
+      CoreText.lookup = (key) => const {
+        "原画": "Source",
+        "蓝光": "Blu-ray",
+        "超清": "Super HD",
+        "仅音频": "Audio only",
+      }[key];
+      expect(qualityName("原画"), "Source");
+      expect(qualityName("仅音频"), "Audio only");
+      expect(qualityName("蓝光4M"), "Blu-ray 4M");
+      expect(qualityName("蓝光 8M"), "Blu-ray 8M");
+      expect(qualityName("原画1080P60"), "Source 1080P60");
+      expect(qualityName("原画2K60 (diamond fans)"), "Source 2K60 (diamond fans)");
+      // 开头的词没有译文、不是这几个词开头：原样
+      expect(qualityName("高清"), "高清");
+      expect(qualityName("高清HDR"), "高清HDR");
+      expect(qualityName("1080p60"), "1080p60");
+      expect(qualityName("2K"), "2K");
+      expect(qualityName(""), "");
+      // 译文是汉字的（繁体）：不加空格
+      CoreText.lookup = (key) => const {"蓝光": "藍光"}[key];
+      expect(qualityName("蓝光4M"), "藍光4M");
+    });
+
     test("大数的写法：中文按万、亿，译成拉丁字母单位的语言按 K、M", () {
       expect(Utils.compactNumber(9999), "9999");
       expect(Utils.compactNumber(198183), "19.8万");

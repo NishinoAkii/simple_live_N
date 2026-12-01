@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -102,10 +101,15 @@ extension LiveRoomPlayback on LiveRoomController {
     resetPlaybackRecovery();
     errorMsg.value = "";
     state.resuming = true;
-    // 又点了暂停、关了直播间、换了直播间：这次继续作废（读到的是原来那个直播间的）
+    // 又点了暂停、关了直播间、换了直播间、换了清晰度：这次继续作废
+    // （读到的是原来那个直播间的；换清晰度那边会打开新的）
     var generation = roomGeneration;
+    var request = playRequest;
     bool stale() =>
-        isClosed || state.paused.value || generation != roomGeneration;
+        isClosed ||
+        state.paused.value ||
+        generation != roomGeneration ||
+        request != playRequest;
     try {
       var fresh = await site.liveSite.getRoomDetail(roomId: roomId);
       if (stale()) {
@@ -128,7 +132,8 @@ extension LiveRoomPlayback on LiveRoomController {
       }
       var index = list.indexWhere((e) => e.quality == name);
       if (index < 0) {
-        index = min(currentQuality, list.length - 1);
+        // 这一档的名字没有了：按原来的位置找，不落到只有声音的一档上
+        index = PlayPrefs.videoIndexNear(list, currentQuality);
       }
       var playUrl =
           await site.liveSite.getPlayUrls(detail: fresh, quality: list[index]);
@@ -140,9 +145,7 @@ extension LiveRoomPlayback on LiveRoomController {
       }
       qualites.value = list;
       currentQuality = index;
-      setQualityInfo(list[index].quality);
-      playUrls.value = playUrl.urls;
-      playHeaders = playUrl.headers;
+      applyPlayUrl(playUrl, list[index]);
       if (currentLineIndex < 0 || currentLineIndex >= playUrls.length) {
         currentLineIndex = 0;
       }
@@ -182,16 +185,18 @@ extension LiveRoomPlayback on LiveRoomController {
     }
   }
 
-  /// 手动选清晰度（底部弹窗、右侧弹窗）：记下来再换
-  void switchQualityManually(int index) {
-    currentQuality = index;
+  /// 手动选清晰度（底部弹窗、右侧弹窗）：换过去以后记下来。没换成（取不到地址）时不记，
+  /// 记的是选的那一档（平台实际给了别的一档也一样）
+  Future<void> switchQualityManually(int index) async {
+    if (!await openQuality(index, manual: true)) {
+      return;
+    }
     PlayPrefs.instance.rememberManualQuality(
       site.id,
       qualites,
-      index,
+      currentQuality,
       cellular: qualityOnCellular,
     );
-    getPlayUrl();
   }
 }
 

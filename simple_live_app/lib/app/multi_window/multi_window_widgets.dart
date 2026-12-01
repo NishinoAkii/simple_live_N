@@ -327,31 +327,69 @@ void scheduleStartupRestore() {
   });
 }
 
-/// 按“启动时恢复上次的多开窗口”的设置做。选“不用”时上次的一组留着，历史页还能打开
+/// 按“启动时打开上次的直播间”的设置做：上次退出时开着多开窗口，问要不要都打开（主窗口回到
+/// 当时的直播间）；只开着主窗口，问要不要打开当时在看的直播间；不在直播间里时不问。
+/// 选“不用”时上次的一组留着，历史页还能打开
 Future<void> runStartupRestore() async {
-  var set = MultiWindow.restorableSet;
+  var set = MultiWindow.startupSet;
   var action = StartupRestoreSetting.decide(
     StartupRestoreSetting.value.value,
     canOpen: MultiWindow.canOpen,
     last: set,
     // 已经在直播间里（带着链接启动、点了通知进来的）时不打扰
     forRoom: MultiWindow.startedForRoom || MultiWindow.mainRoom != null,
+    known: Sites.allSites.containsKey,
   );
-  switch (action) {
-    case StartupAction.none:
+  if (action == StartupAction.none) {
+    return;
+  }
+  if (action == StartupAction.ask) {
+    var onlyMain = set!.isEmpty;
+    var yes = await Utils.showAlertDialog(
+      startupQuestion(set),
+      title: onlyMain ? "上次的直播间".t : "多开窗口".t,
+      confirm: onlyMain ? "打开直播间".t : "都打开".t,
+      cancel: "不用".t,
+    );
+    if (!yes) {
       return;
-    case StartupAction.open:
-      await restoreLastWindows();
-    case StartupAction.ask:
-      var yes = await Utils.showAlertDialog(
-        "上次开着 {count} 个窗口，要都打开吗？".tf({"count": set!.windows.length}),
-        title: "多开窗口".t,
-        confirm: "都打开".t,
-        cancel: "不用".t,
-      );
-      if (yes) {
-        await restoreLastWindows();
-      }
+    }
+  }
+  await openStartupSet(set!);
+}
+
+/// 启动时问的那句话（[set] 是上次退出时的样子）
+String startupQuestion(WindowSet set) {
+  var main = set.mainRoom;
+  if (set.isEmpty) {
+    return "打开上次打开的直播间（{name}）吗？".tf({"name": main?.label ?? ""});
+  }
+  if (main == null) {
+    return "上次开着 {count} 个窗口，要都打开吗？".tf({"count": set.windows.length});
+  }
+  return "上次开着直播间（{name}）和 {count} 个多开窗口，要都打开吗？"
+      .tf({"name": main.label, "count": set.windows.length});
+}
+
+/// 打开启动时问的：只有主窗口的直播间时在主窗口打开它；有多开窗口时放回上次的位置，
+/// 主窗口回到当时的直播间
+Future<void> openStartupSet(WindowSet set) async {
+  if (set.isEmpty) {
+    _openInMain(set.mainRoom);
+    return;
+  }
+  var result = await MultiWindow.restoreSet(set);
+  if (result == null) {
+    return;
+  }
+  SmartDialog.showToast(result.message);
+  _openInMain(result.mainRoom);
+}
+
+void _openInMain(WindowRoom? room) {
+  var site = room == null ? null : Sites.allSites[room.siteId];
+  if (room != null && site != null) {
+    AppNavigator.toLiveRoomDetail(site: site, roomId: room.roomId);
   }
 }
 
@@ -398,9 +436,5 @@ Future<void> restoreLastWindows() async {
     return;
   }
   SmartDialog.showToast(result.message);
-  var room = result.mainRoom;
-  var site = room == null ? null : Sites.allSites[room.siteId];
-  if (room != null && site != null) {
-    AppNavigator.toLiveRoomDetail(site: site, roomId: room.roomId);
-  }
+  _openInMain(result.mainRoom);
 }

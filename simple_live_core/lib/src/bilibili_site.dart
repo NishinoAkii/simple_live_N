@@ -4,10 +4,12 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:simple_live_core/src/account_follows/bilibili_account_follows.dart';
 import 'package:simple_live_core/src/bilibili_rank.dart';
+import 'package:simple_live_core/src/common/bili_cookie.dart';
 import 'package:simple_live_core/src/common/bili_web.dart';
 import 'package:simple_live_core/src/common/convert_helper.dart';
 import 'package:simple_live_core/src/common/core_error.dart';
 import 'package:simple_live_core/src/common/core_log.dart';
+import 'package:simple_live_core/src/common/play_login.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/common/room_area.dart';
 import 'package:simple_live_core/src/common/room_notice.dart';
@@ -220,58 +222,215 @@ class BiliBiliSite
   /// 网页端直播间页面的 spm_prefix，接口参数 web_location 用它
   static const String kWebLocation = "444.8";
 
-  /// 进房时直播间页面里带的播放信息（roomInitRes），按真实房间号存。
-  /// 网页端第一次播放用页面里的这份，切换清晰度或重新加载时才调 getRoomPlayInfo；
-  /// 这里也只用一次。地址约 1 小时过期，超过 50 分钟就不再用
-  final Map<String, (DateTime, Map)> _pagePlayInfo = {};
+  /// 进房时直播间页面里带的播放信息（roomInitRes），按真实房间号存，连同读页面时
+  /// 取流用的身份（见 [_playMode]）。网页端第一次播放用页面里的这份，切换清晰度或
+  /// 重新加载时才调 getRoomPlayInfo；这里也只用一次。地址约 1 小时过期，超过 50 分钟
+  /// 就不再用；之后换了账号、开关，或进了照游客读的等待期，也不再用
+  final Map<String, _BiliPlayInfo> _pagePlayInfo = {};
 
-  Map? _pagePlay(String roomId) {
+  _BiliPlayInfo? _pagePlay(String roomId) {
     var entry = _pagePlayInfo[roomId];
     if (entry == null) {
       return null;
     }
-    if (DateTime.now().difference(entry.$1) > const Duration(minutes: 50)) {
+    if (playClock().difference(entry.at) > const Duration(minutes: 50)) {
       _pagePlayInfo.remove(roomId);
       return null;
     }
-    return entry.$2;
+    return entry.mode.same(_playMode()) ? entry : null;
   }
 
-  /// getRoomPlayInfo：参数与网页端播放器重新加载时一致（WBI 签名）
-  Future<Map> _roomPlayInfo(String roomId, {Object qn = 0}) async {
-    const url =
-        "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo";
+  /// 带登录读取没成功以后，这么久之内照游客读（登录失效时不每次都多请求一遍）
+  static const Duration kLoginPlayRetry = Duration(minutes: 5);
+
+  /// 现在的时间（测试时换掉）
+  DateTime Function() playClock = DateTime.now;
+
+  /// 带登录读取没成功：到什么时候之前照游客读、当时的 Cookie（换了账号不算）、
+  /// 是不是登录被拒（code -101）
+  ({DateTime until, String cookie, bool rejected})? _loginPlayFailed;
+
+  /// 现在取流（直播间页面、getRoomPlayInfo）用的身份：没登录时是游客；登录着但关了
+  /// “播放时使用登录账号”（[PlayLogin.enabled]）、或带登录没成功后的
+  /// [kLoginPlayRetry] 之内照游客；其余带登录
+  _BiliPlayMode _playMode() {
+    var off = !PlayLogin.enabled;
+    if (cookie.isEmpty) {
+      return _BiliPlayMode(_BiliPlayLogin.guest, "", off);
+    }
+    if (off) {
+      return _BiliPlayMode(_BiliPlayLogin.off, cookie, true);
+    }
+    var failed = _loginPlayFailed;
+    if (failed != null &&
+        failed.cookie == cookie &&
+        playClock().isBefore(failed.until)) {
+      return _BiliPlayMode(
+        failed.rejected ? _BiliPlayLogin.rejected : _BiliPlayLogin.failed,
+        cookie,
+        false,
+      );
+    }
+    return _BiliPlayMode(_BiliPlayLogin.login, cookie, false);
+  }
+
+  /// 照游客请求时的 Cookie：同一个浏览器退出登录后的样子，只有 buvid3、buvid4 和
+  /// LIVE_BUVID，不带登录 Cookie。没登录时就是 [getHeader] 的 Cookie。
+  /// buvid3 先取登录 Cookie 里的（带登录的请求带的也是它），没有时用已有的，
+  /// 都没有时不带 Cookie 去要（finger/spi）
+  Future<String> _guestJar() async {
+    if (cookie.isEmpty) {
+      return _cookieJar();
+    }
+    var b3 = biliCookieValue(cookie, "buvid3");
+    var b4 = biliCookieValue(cookie, "buvid4");
+    if (b3.isEmpty) {
+      if (buvid3.isEmpty) {
+        await _loadGuestBuvid();
+      }
+      b3 = buvid3;
+      b4 = buvid4;
+    }
+    var jar = "buvid3=$b3;buvid4=$b4;";
+    var device = liveBuvid;
+    return device.isEmpty ? jar : "${jar}LIVE_BUVID=$device;";
+  }
+
+  /// 不带 Cookie 要一对 buvid3、buvid4（finger/spi），写进 [buvid3]、[buvid4]。
+  /// 没要到时不改，同 [getBuvid]
+  Future<void> _loadGuestBuvid() async {
+    try {
+      var result = await HttpClient.instance.getJson(
+        "https://api.bilibili.com/x/frontend/finger/spi",
+        queryParameters: {},
+        header: BiliWeb.apiHeaders(),
+      );
+      var data = result is Map ? result["data"] : null;
+      if (data is Map) {
+        buvid3 = data["b_3"]?.toString() ?? "";
+        buvid4 = data["b_4"]?.toString() ?? "";
+      }
+    } catch (_) {
+      // 没要到时 buvid3 为空，同没登录时的 [getHeader]
+    }
+  }
+
+  static const String _roomPlayInfoUrl =
+      "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo";
+
+  /// getRoomPlayInfo 的 data（参数与网页端播放器重新加载时一致，WBI 签名），
+  /// 连同这次用的身份。
+  ///
+  /// 该带登录时（见 [_playMode]）先带登录 Cookie 读；请求出错或 code 不为 0 时用同样的
+  /// 参数照游客再读一次，登录失效不影响播放。游客读到了时 [kLoginPlayRetry] 之内都照
+  /// 游客读；游客也没读到（直播间本身的错误、断网等）、或带登录的请求没有回应时不等。
+  /// 其余照游客读一次。读不到时抛 [CoreError]（游客那次的错误）
+  Future<_BiliPlayInfo> _roomPlayInfo(String roomId, {Object qn = 0}) async {
+    var mode = _playMode();
+    // 照游客时先备好 Cookie：还没有 buvid3 时由它不带登录去要
+    var guestJar = mode.how == _BiliPlayLogin.login ? null : await _guestJar();
     var query = await getWbiSign(
-      "$url?room_id=$roomId&protocol=0,1&format=0,1,2&codec=0,1,2&qn=$qn"
+      "$_roomPlayInfoUrl?room_id=$roomId&protocol=0,1&format=0,1,2&codec=0,1,2&qn=$qn"
       "&platform=web&ptype=8&dolby=5&panorama=1&eotf=0,1,2&req_reason=0"
       "&supported_drms=0,1,2,3&web_location=$kWebLocation",
     );
-    var result = await HttpClient.instance.getJson(
-      url,
-      queryParameters: query,
-      header: await getHeader(),
+    Future<Map> guest() async => biliRoomPlayData(
+      await HttpClient.instance.getJson(
+        _roomPlayInfoUrl,
+        queryParameters: query,
+        header: BiliWeb.apiHeaders(cookie: guestJar ??= await _guestJar()),
+      ),
     );
-    if (result is Map && result["code"] != null && result["code"] != 0) {
-      throw CoreError(
-        result["message"]?.toString() ??
-            "读取播放地址失败({result})".tf({"result": result["code"]}),
-      );
+    if (mode.how != _BiliPlayLogin.login) {
+      return _BiliPlayInfo(await guest(), mode, playClock());
     }
-    var data = result is Map ? result["data"] : null;
-    return data is Map ? data : const {};
+    var answered = false;
+    var rejected = false;
+    Object? error;
+    try {
+      var result = await HttpClient.instance.getJson(
+        _roomPlayInfoUrl,
+        queryParameters: query,
+        header: await getHeader(),
+      );
+      answered = true;
+      rejected = result is Map && _biliQn(result["code"]) == -101;
+      var data = biliRoomPlayData(result);
+      _loginPlayFailed = null;
+      return _BiliPlayInfo(data, mode, playClock());
+    } catch (e) {
+      error = e;
+    }
+    Map data;
+    try {
+      data = await guest();
+    } catch (e) {
+      // 游客也没读到：不是登录的问题，不进等待期
+      CoreLog.w("哔哩哔哩：带登录和照游客都没读到播放信息（$error；$e）");
+      rethrow;
+    }
+    // 带登录的请求没有 HTTP 回应（断网、超时）多半是一时连不上，不进等待期
+    var noAnswer = !answered && error is CoreError && error.statusCode == 0;
+    if (noAnswer) {
+      CoreLog.w("哔哩哔哩：带登录读取播放信息没成功，这次照游客读（$error）");
+    } else {
+      _loginPlayFailed = (
+        until: playClock().add(kLoginPlayRetry),
+        cookie: mode.cookie,
+        rejected: rejected,
+      );
+      CoreLog.w("哔哩哔哩：带登录读取播放信息没成功，接下来照游客读（$error）");
+    }
+    return _BiliPlayInfo(
+      data,
+      _BiliPlayMode(
+        rejected ? _BiliPlayLogin.rejected : _BiliPlayLogin.failed,
+        mode.cookie,
+        false,
+      ),
+      playClock(),
+    );
+  }
+
+  /// 播放信息转成播放地址（[hls] 为 true 时是 AVPlayer 用的），说明按读它时的身份
+  LivePlayUrl _playUrl(_BiliPlayInfo info, Object? qn, {bool hls = false}) =>
+      parseBiliLivePlayUrl(
+        info.data,
+        qn,
+        hls: hls,
+        loggedIn: info.mode.how != _BiliPlayLogin.guest,
+        loginFailed: info.mode.how == _BiliPlayLogin.rejected,
+        loginOff: info.mode.off,
+        headers: kPlayHeaders,
+      );
+
+  /// 取流结果记一条日志（不含 Cookie 和地址）：请求的 qn、实际给的、用的身份
+  void _logPlay(String what, Object? qn, LivePlayUrl play, _BiliPlayLogin how) {
+    var served = play.urls.isEmpty
+        ? "没有线路"
+        : play.servedQuality ?? "所选的一档";
+    CoreLog.i(
+      "哔哩哔哩$what：请求 qn $qn，给的是 $served"
+      "（${how.label}，${play.urls.length} 条线路）",
+    );
   }
 
   @override
   Future<List<LivePlayQuality>> getPlayQualites({
     required LiveRoomDetail detail,
   }) async {
-    var data = _pagePlay(detail.roomId);
-    if (data == null) {
-      data = await _roomPlayInfo(detail.roomId);
+    var info = _pagePlay(detail.roomId);
+    if (info == null) {
+      info = await _roomPlayInfo(detail.roomId);
       // 接下来按默认清晰度播放时可以直接用这份，不用再请求一次
-      _pagePlayInfo[detail.roomId] = (DateTime.now(), data);
+      _pagePlayInfo[detail.roomId] = info;
     }
-    return parseBiliQualities(data);
+    var qualities = parseBiliQualities(info.data);
+    CoreLog.i(
+      "哔哩哔哩清晰度：${qualities.map((e) => e.data).join("/")}"
+      "（${info.mode.how.label}）",
+    );
+    return qualities;
   }
 
   @override
@@ -281,13 +440,12 @@ class BiliBiliSite
   }) async {
     var cached = _pagePlay(detail.roomId);
     _pagePlayInfo.remove(detail.roomId);
-    var data = cached != null && biliPlayInfoHasQn(cached, quality.data)
+    var info = cached != null && biliPlayInfoHasQn(cached.data, quality.data)
         ? cached
         : await _roomPlayInfo(detail.roomId, qn: quality.data);
-    return LivePlayUrl(
-      urls: orderBiliLiveUrls(parseBiliPlayUrls(data)),
-      headers: kPlayHeaders,
-    );
+    var play = _playUrl(info, quality.data);
+    _logPlay("取流", quality.data, play, info.mode.how);
+    return play;
   }
 
   /// 播放直播流时带的请求头（mpv 和 AVPlayer 一样），与接口请求同一个浏览器身份
@@ -296,20 +454,18 @@ class BiliBiliSite
   /// iOS 系统画中画（AVPlayer）用的 HLS 地址
   ///
   /// 同一接口（参数同网页端），只取 http_hls、H.264（HEVC 在 AVPlayer 里会黑屏），
-  /// 清晰度和所选的一样；fMP4 在前、TS 在后，见 [parseBiliLiveHlsUrls]。
-  /// 地址约 58 分钟过期，过期后 App 会重新读取
+  /// 清晰度和所选的一样（没有时见 [parseBiliLivePlayUrl]）；fMP4 在前、TS 在后，
+  /// 见 [parseBiliLiveHlsUrls]。地址约 58 分钟过期，过期后 App 会重新读取
   @override
   Future<LivePlayUrl?> getAvPlayerUrls({
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
     // 请求和网页端播放器一样，从返回的全部线路里挑 HLS、H.264
-    var data = await _roomPlayInfo(detail.roomId, qn: quality.data);
-    var urls = parseBiliLiveHlsUrls(data);
-    if (urls.isEmpty) {
-      return null;
-    }
-    return LivePlayUrl(urls: urls, headers: kPlayHeaders);
+    var info = await _roomPlayInfo(detail.roomId, qn: quality.data);
+    var play = _playUrl(info, quality.data, hls: true);
+    _logPlay("画中画取流", quality.data, play, info.mode.how);
+    return play.urls.isEmpty ? null : play;
   }
 
   @override
@@ -349,15 +505,21 @@ class BiliBiliSite
       ) ??
       0;
 
-  /// 打开直播间页面，取出页面里的房间信息和播放信息（网页端进房时这两份都不另调接口）。
-  /// 页面打不开或格式变了时返回 null，改用接口
-  Future<BiliRoomPage?> _loadRoomPage(String roomId) async {
+  /// 打开直播间页面，取出页面里的房间信息和播放信息（网页端进房时这两份都不另调接口），
+  /// 连同打开时用的身份。页面里的播放信息也用于取流：取流照游客时（见 [_playMode]）
+  /// 页面也照游客打开。页面打不开或格式变了时返回 null，改用接口
+  Future<(BiliRoomPage, _BiliPlayMode)?> _loadRoomPage(String roomId) async {
+    var mode = _playMode();
     try {
+      var jar = mode.how == _BiliPlayLogin.login
+          ? (await getHeader())["cookie"] ?? ""
+          : await _guestJar();
       var html = await HttpClient.instance.getText(
         "https://live.bilibili.com/$roomId",
-        header: BiliWeb.pageHeaders(cookie: (await getHeader())["cookie"] ?? ""),
+        header: BiliWeb.pageHeaders(cookie: jar),
       );
-      return parseBiliRoomPage(html);
+      var page = parseBiliRoomPage(html);
+      return page == null ? null : (page, mode);
     } catch (e) {
       CoreLog.error(e);
       return null;
@@ -377,13 +539,19 @@ class BiliBiliSite
 
   @override
   Future<LiveRoomDetail> getRoomDetail({required String roomId}) async {
-    var page = await _loadRoomPage(roomId);
+    var loaded = await _loadRoomPage(roomId);
+    var page = loaded?.$1;
     var roomInfo = page != null
         ? Map<String, dynamic>.from(page.info)
         : await getRoomInfo(roomId: roomId);
     var realRoomId = roomInfo["room_info"]["room_id"].toString();
-    if (page?.play != null) {
-      _pagePlayInfo[realRoomId] = (DateTime.now(), page!.play!);
+    var pagePlay = page?.play;
+    if (pagePlay != null) {
+      _pagePlayInfo[realRoomId] = _BiliPlayInfo(
+        pagePlay,
+        loaded!.$2,
+        playClock(),
+      );
     }
 
     const danmuInfoBaseUrl =
@@ -820,10 +988,77 @@ BiliRoomPage? parseBiliRoomPage(String html) {
   return BiliRoomPage(info, play?["playurl_info"] is Map ? play : null);
 }
 
+/// 直播间取流用的身份（日志里的写法见 [label]）
+enum _BiliPlayLogin {
+  /// 没登录
+  guest,
+
+  /// 带登录
+  login,
+
+  /// 登录着，但关了“播放时使用登录账号”，照游客读
+  off,
+
+  /// 登录被拒（code -101），照游客读
+  rejected,
+
+  /// 带登录的请求出错（网络、风控等），照游客读
+  failed;
+
+  String get label => switch (this) {
+    _BiliPlayLogin.login => "带登录",
+    _BiliPlayLogin.off => "开关关闭",
+    _ => "游客",
+  };
+}
+
+/// 取流用的身份：[how] 见 [_BiliPlayLogin]；[cookie] 是当时的登录 Cookie（没登录时为空，
+/// 换了账号就不是同一个身份）；[off] 是“播放时使用登录账号”关着（没登录时也记下，
+/// 这时降档说明不提示去登录）
+class _BiliPlayMode {
+  final _BiliPlayLogin how;
+  final String cookie;
+  final bool off;
+
+  const _BiliPlayMode(this.how, this.cookie, this.off);
+
+  bool same(_BiliPlayMode other) =>
+      how == other.how && cookie == other.cookie && off == other.off;
+}
+
+/// 读到的播放信息（getRoomPlayInfo 或直播间页面里的 data）、读它时用的身份、读的时间
+class _BiliPlayInfo {
+  final Map data;
+  final _BiliPlayMode mode;
+  final DateTime at;
+
+  const _BiliPlayInfo(this.data, this.mode, this.at);
+}
+
 List<Map> _biliMaps(dynamic value) =>
     value is List ? value.whereType<Map>().toList() : const [];
 
-/// getRoomPlayInfo 的 codec 列表（按 stream、format 的顺序）
+/// qn 统一成 int（接口偶尔给字符串），读不出时为 null
+int? _biliQn(dynamic value) =>
+    value is num ? value.toInt() : int.tryParse("${value ?? ""}".trim());
+
+/// getRoomPlayInfo 返回里的 data。code 不为 0 时抛 [CoreError]（用接口的 message；
+/// message 为空或只是个数字，如风控的“-352”，时用“读取播放地址失败(code)”）；
+/// 没有 data（没开播、换流中）时为空 Map，解析出的地址为空列表
+Map biliRoomPlayData(dynamic result) {
+  if (result is Map && result["code"] != null && result["code"] != 0) {
+    var message = result["message"]?.toString().trim() ?? "";
+    throw CoreError(
+      message.isNotEmpty && !RegExp(r"^-?\d+$").hasMatch(message)
+          ? message
+          : "读取播放地址失败({result})".tf({"result": result["code"]}),
+    );
+  }
+  var data = result is Map ? result["data"] : null;
+  return data is Map ? data : const {};
+}
+
+/// getRoomPlayInfo 的 codec 列表（按 stream、format 的顺序）：协议名、格式名、codec
 Iterable<(String, String, Map)> _biliCodecs(dynamic data) sync* {
   var playurlInfo = data is Map ? data["playurl_info"] : null;
   var playurl = playurlInfo is Map ? playurlInfo["playurl"] : null;
@@ -840,52 +1075,166 @@ Iterable<(String, String, Map)> _biliCodecs(dynamic data) sync* {
   }
 }
 
-/// 可选清晰度：名称取 g_qn_desc，列表取第一个 H.264 编码的 accept_qn（没有 H.264 时取第一个编码）
-List<LivePlayQuality> parseBiliQualities(dynamic data) {
+/// g_qn_desc 里各 qn 的名字
+Map<int, String> _biliQnNames(dynamic data) {
   var playurlInfo = data is Map ? data["playurl_info"] : null;
   var playurl = playurlInfo is Map ? playurlInfo["playurl"] : null;
   var names = <int, String>{};
   for (var item in _biliMaps(playurl is Map ? playurl["g_qn_desc"] : null)) {
-    names[int.tryParse(item["qn"].toString()) ?? 0] = item["desc"].toString();
+    var qn = _biliQn(item["qn"]);
+    var desc = item["desc"]?.toString().trim() ?? "";
+    if (qn != null && desc.isNotEmpty) {
+      names[qn] = desc;
+    }
   }
+  return names;
+}
+
+/// 可选清晰度：名称取 g_qn_desc，列表取第一个 H.264 编码的 accept_qn（没有 H.264 时
+/// 取第一个编码）。qn 存为 int，按 qn 从高到低排；没有名字的叫“未知清晰度（qn）”，
+/// 名字重复时后面的加上 qn，两项不会同名
+List<LivePlayQuality> parseBiliQualities(dynamic data) {
+  var names = _biliQnNames(data);
   var codecs = _biliCodecs(data).map((e) => e.$3).toList();
   var codec = codecs.firstWhere(
     (e) => e["codec_name"] == "avc",
     orElse: () => codecs.isEmpty ? const {} : codecs.first,
   );
   var accept = codec["accept_qn"];
-  return [
-    for (var qn in accept is List ? accept : const [])
-      LivePlayQuality(quality: names[qn] ?? "未知清晰度", data: qn),
-  ];
+  var qns = {
+    for (var qn in accept is List ? accept : const []) _biliQn(qn),
+  }.whereType<int>().toList()..sort((a, b) => b.compareTo(a));
+  var used = <String>{};
+  var list = <LivePlayQuality>[];
+  for (var qn in qns) {
+    var name = names[qn] ?? "未知清晰度（{qn}）".tf({"qn": qn});
+    if (!used.add(name)) {
+      name = "$name（$qn）";
+      used.add(name);
+    }
+    list.add(LivePlayQuality(quality: name, data: qn));
+  }
+  return list;
 }
 
-/// 播放地址：只取 FLV 和 fMP4 格式的 H.264（与以前只请求 format=0,2、codec=0 时相同），
-/// 每路为 url_info.host + base_url + url_info.extra，mcdn 线路排在后面
-List<String> parseBiliPlayUrls(dynamic data) {
-  var urls = <String>[];
-  for (var (_, format, codec) in _biliCodecs(data)) {
-    if (codec["codec_name"] != "avc" || (format != "flv" && format != "fmp4")) {
-      continue;
-    }
-    var baseUrl = codec["base_url"]?.toString() ?? "";
-    for (var info in _biliMaps(codec["url_info"])) {
-      var url = "${info["host"] ?? ""}$baseUrl${info["extra"] ?? ""}";
-      if (baseUrl.isNotEmpty && url.startsWith("http") && !urls.contains(url)) {
-        urls.add(url);
-      }
-    }
+/// 要播的编码（格式名、codec）：mpv 用 FLV 和 fMP4 的 H.264，没有能播的 H.264 时
+/// 用 FLV 和 fMP4 的其他编码（如 HEVC，mpv 能解）；
+/// [hls] 为 true 时是 AVPlayer 用的 http_hls 里 fMP4 和 TS 的 H.264（HEVC 会黑屏）
+List<(String, Map)> _biliPlayCodecs(dynamic data, {bool hls = false}) {
+  var codecs = [
+    for (var (protocol, format, codec) in _biliCodecs(data))
+      if (hls
+          ? (protocol.isEmpty || protocol == "http_hls") &&
+                (format == "fmp4" || format == "ts")
+          : format == "flv" || format == "fmp4")
+        (format, codec),
+  ];
+  var avc = codecs.where((e) => e.$2["codec_name"] == "avc").toList();
+  if (hls || avc.any((e) => _biliHasUrl(e.$2))) {
+    return avc;
+  }
+  return codecs;
+}
+
+/// 实际要播的一档，只看有地址的编码：有编码的 current_qn 等于请求的 [qn] 时就是它；
+/// 都不等时取不高于请求的最高一档，没有时取高于请求的最低一档（没请求 qn 时取最高）；
+/// 都没写 current_qn 时为 null（不知道，线路全留）
+int? _biliPickQn(List<(String, Map)> codecs, Object? qn) {
+  var served = codecs
+      .where((e) => _biliHasUrl(e.$2))
+      .map((e) => _biliQn(e.$2["current_qn"]))
+      .whereType<int>()
+      .toSet();
+  if (served.isEmpty) {
+    return null;
+  }
+  var want = _biliQn(qn);
+  if (want == null) {
+    return served.reduce((a, b) => a > b ? a : b);
+  }
+  if (served.contains(want)) {
+    return want;
+  }
+  var below = served.where((e) => e < want);
+  if (below.isNotEmpty) {
+    return below.reduce((a, b) => a > b ? a : b);
+  }
+  return served.reduce((a, b) => a < b ? a : b);
+}
+
+/// 只留实际要播的那一档的编码，同一清晰度的线路不混用不同的 qn。
+/// 给的就是请求的那一档时，没写 current_qn 的编码也留着，排在后面
+List<(String, Map)> _biliServedCodecs(
+  List<(String, Map)> codecs,
+  Object? qn,
+) {
+  var pick = _biliPickQn(codecs, qn);
+  if (pick == null) {
+    return codecs;
   }
   return [
-    ...urls.where((e) => !e.contains("mcdn")),
-    ...urls.where((e) => e.contains("mcdn")),
+    ...codecs.where((e) => _biliQn(e.$2["current_qn"]) == pick),
+    if (pick == _biliQn(qn))
+      ...codecs.where((e) => _biliQn(e.$2["current_qn"]) == null),
   ];
 }
 
-/// 这份播放信息里的地址是不是 [qn] 这个清晰度的（看 H.264 编码的 current_qn）
-bool biliPlayInfoHasQn(dynamic data, Object? qn) => _biliCodecs(data).any(
-  (e) => e.$3["codec_name"] == "avc" && "${e.$3["current_qn"]}" == "$qn",
-);
+/// codec 的每路地址：url_info.host + base_url + url_info.extra，只要 http 开头的
+Iterable<String> _biliCodecUrls(Map codec) sync* {
+  var baseUrl = codec["base_url"]?.toString() ?? "";
+  if (baseUrl.isEmpty) {
+    return;
+  }
+  for (var info in _biliMaps(codec["url_info"])) {
+    var url = "${info["host"] ?? ""}$baseUrl${info["extra"] ?? ""}";
+    if (url.startsWith("http")) {
+      yield url;
+    }
+  }
+}
+
+/// codec 至少有一路地址
+bool _biliHasUrl(Map codec) => _biliCodecUrls(codec).isNotEmpty;
+
+/// 把 codec 的每路地址加进 [urls]，去重
+void _biliAddUrls(List<String> urls, Map codec) {
+  for (var url in _biliCodecUrls(codec)) {
+    if (!urls.contains(url)) {
+      urls.add(url);
+    }
+  }
+}
+
+List<String> _biliMcdnLast(List<String> urls) => [
+  ...urls.where((e) => !e.contains("mcdn")),
+  ...urls.where((e) => e.contains("mcdn")),
+];
+
+/// 播放地址：只取 FLV 和 fMP4 格式的 H.264（与以前只请求 format=0,2、codec=0 时相同；
+/// 没有能播的 H.264 时取其他编码，见 [_biliPlayCodecs]），
+/// 每路为 url_info.host + base_url + url_info.extra，mcdn 线路排在后面。
+/// 线路只留同一档清晰度：current_qn 等于 [qn] 的；没有时取最接近的一档（见 [_biliPickQn]）
+List<String> parseBiliPlayUrls(dynamic data, {Object? qn}) {
+  var urls = <String>[];
+  for (var (_, codec) in _biliServedCodecs(_biliPlayCodecs(data), qn)) {
+    _biliAddUrls(urls, codec);
+  }
+  return _biliMcdnLast(urls);
+}
+
+/// 这份播放信息里 mpv 要播的地址是不是 [qn] 这个清晰度的（见 [_biliPickQn]）
+bool biliPlayInfoHasQn(dynamic data, Object? qn) {
+  var want = _biliQn(qn);
+  return want != null && _biliPickQn(_biliPlayCodecs(data), want) == want;
+}
+
+/// 实际给的 qn 和请求的 [qn] 不同时为实际给的；相同、或接口没写 current_qn 时为 null。
+/// 只看要播的编码（见 [_biliPlayCodecs]）
+int? biliServedQn(dynamic data, Object? qn, {bool hls = false}) {
+  var want = _biliQn(qn);
+  var pick = _biliPickQn(_biliPlayCodecs(data, hls: hls), qn);
+  return want == null || pick == null || pick == want ? null : pick;
+}
 
 /// 直播线路的顺序：FLV 在前、HLS（fMP4）在后，同一种里 mcdn 排在后面，其余保持接口给的顺序。
 ///
@@ -908,45 +1257,62 @@ List<String> orderBiliLiveUrls(List<String> urls) {
 ///
 /// 只看 http_hls 协议、H.264（avc）编码：fMP4 格式在前，TS 在后；
 /// 每路地址为 url_info.host + base_url + url_info.extra，同一格式里 mcdn 线路排在后面。
-/// 没开播或没有 HLS 时返回空列表
-List<String> parseBiliLiveHlsUrls(dynamic data) {
-  List maps(dynamic value) =>
-      value is List ? value.whereType<Map>().toList() : const [];
-  var playurlInfo = data is Map ? data["playurl_info"] : null;
-  var playurl = playurlInfo is Map ? playurlInfo["playurl"] : null;
+/// 线路只留同一档清晰度，见 [_biliPickQn]。没开播或没有 HLS 时返回空列表
+List<String> parseBiliLiveHlsUrls(dynamic data, {Object? qn}) {
+  var codecs = _biliPlayCodecs(data, hls: true);
   var byFormat = <String, List<String>>{"fmp4": [], "ts": []};
-  for (var stream in maps(playurl is Map ? playurl["stream"] : null)) {
-    var protocol = stream["protocol_name"]?.toString() ?? "";
-    if (protocol.isNotEmpty && protocol != "http_hls") {
-      continue;
-    }
-    for (var format in maps(stream["format"])) {
-      var urls = byFormat[format["format_name"]?.toString()];
-      if (urls == null) {
-        continue;
-      }
-      for (var codec in maps(format["codec"])) {
-        if (codec["codec_name"] != "avc") {
-          continue;
-        }
-        var baseUrl = codec["base_url"]?.toString() ?? "";
-        for (var info in maps(codec["url_info"])) {
-          if (baseUrl.isEmpty) {
-            continue;
-          }
-          var url = "${info["host"] ?? ""}$baseUrl${info["extra"] ?? ""}";
-          if (url.startsWith("http") && !urls.contains(url)) {
-            urls.add(url);
-          }
-        }
-      }
-    }
+  for (var (format, codec) in _biliServedCodecs(codecs, qn)) {
+    _biliAddUrls(byFormat[format]!, codec);
   }
-  List<String> mcdnLast(List<String> urls) => [
-    ...urls.where((e) => !e.contains("mcdn")),
-    ...urls.where((e) => e.contains("mcdn")),
+  return [
+    ..._biliMcdnLast(byFormat["fmp4"]!),
+    ..._biliMcdnLast(byFormat["ts"]!),
   ];
-  return [...mcdnLast(byFormat["fmp4"]!), ...mcdnLast(byFormat["ts"]!)];
+}
+
+/// getRoomPlayInfo 的 data 转成播放地址（[hls] 为 true 时是 AVPlayer 用的 HLS）。
+/// 给出的线路里没有请求的 [qn] 时，用最接近的一档（见 [_biliPickQn]），
+/// servedQuality 是它的名字（与清晰度列表里的写法相同），servedNote 说明原因。
+/// [loggedIn]：App 里登录着账号；[loginFailed]：带登录的请求被拒，[data] 是游客的返回；
+/// [loginOff]：关了“播放时使用登录账号”，[data] 是游客的返回
+LivePlayUrl parseBiliLivePlayUrl(
+  dynamic data,
+  Object? qn, {
+  bool hls = false,
+  bool loggedIn = false,
+  bool loginFailed = false,
+  bool loginOff = false,
+  Map<String, String>? headers,
+}) {
+  var urls = hls
+      ? parseBiliLiveHlsUrls(data, qn: qn)
+      : orderBiliLiveUrls(parseBiliPlayUrls(data, qn: qn));
+  var served = urls.isEmpty ? null : biliServedQn(data, qn, hls: hls);
+  if (served == null) {
+    return LivePlayUrl(urls: urls, headers: headers);
+  }
+  var name = parseBiliQualities(
+    data,
+  ).where((e) => e.data == served).firstOrNull?.quality;
+  var lower = served < _biliQn(qn)!;
+  var note = "哔哩哔哩暂时没有提供所选清晰度".t;
+  if (lower && loginOff) {
+    // 开关关着时登录也不会带上，不提示去登录
+    note = PlayLogin.offNote.t;
+  } else if (lower && !loggedIn) {
+    note = "哔哩哔哩没有提供所选清晰度，登录后可能可用".t;
+  } else if (lower && loginFailed) {
+    note = "哔哩哔哩登录未生效，已按游客播放，可重新登录后再试".t;
+  }
+  return LivePlayUrl(
+    urls: urls,
+    headers: headers,
+    servedQuality:
+        name ??
+        _biliQnNames(data)[served] ??
+        "未知清晰度（{qn}）".tf({"qn": served}),
+    servedNote: note,
+  );
 }
 
 /// 从 x/web-interface/nav 的返回判断是不是有效的大会员

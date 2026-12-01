@@ -211,6 +211,17 @@ class DouyinSite implements LiveSite, LiveRankSite {
     }
 
     var roomStatus = status == 2;
+    // reflow 不带登录（另一个域名）；登录了改用 webRid 带登录读一次，
+    // 清晰度和地址取自那份。没读到时用 reflow 的（已是游客的数据，
+    // 不再照游客重读接口或网页）。「播放时使用登录账号」关闭时只用 reflow
+    if (roomStatus && cookie.isNotEmpty && PlayLogin.enabled) {
+      try {
+        CoreLog.i("抖音：房间号 $roomId 改用 webRid $webRid 带登录读直播间");
+        return await _getRoomDetailByWebRidApi(webRid);
+      } catch (e) {
+        CoreLog.error(e);
+      }
+    }
     // 主要是为了获取cookie,用于弹幕websocket连接
     var headers = await getRequestHeaders();
 
@@ -244,25 +255,51 @@ class DouyinSite implements LiveSite, LiveRankSite {
   /// - [webRid] 直播间RID
   /// - 返回直播间信息
   Future<LiveRoomDetail> getRoomDetailByWebRid(String webRid) async {
+    // 「播放时使用登录账号」关闭时照游客读（清晰度和地址都取自这份）
+    var login = PlayLogin.enabled;
     try {
-      var result = await _getRoomDetailByWebRidApi(webRid);
+      var result = await _getRoomDetailByWebRidApi(webRid, login: login);
       return result;
     } catch (e) {
       CoreLog.error(e);
+    }
+    // 带登录没读到时照游客再读一次接口，登录失效不影响播放
+    if (login && cookie.isNotEmpty) {
+      try {
+        CoreLog.w("抖音：带登录读直播间没成功，照游客再读一次");
+        return await _getRoomDetailByWebRidApi(webRid, login: false);
+      } catch (e) {
+        CoreLog.error(e);
+      }
     }
     return await _getRoomDetailByWebRidHtml(webRid);
   }
 
   /// 通过WebRid访问直播间API，从API中获取直播间信息
   /// - [webRid] 直播间RID
+  /// - [login] 为 false 时照游客请求（内置的匿名 ttwid）
   /// - 返回直播间信息
-  Future<LiveRoomDetail> _getRoomDetailByWebRidApi(String webRid) async {
+  Future<LiveRoomDetail> _getRoomDetailByWebRidApi(
+    String webRid, {
+    bool login = true,
+  }) async {
     // 读取房间信息
-    var data = await _getRoomDataByApi(webRid);
+    var data = await _getRoomDataByApi(webRid, login: login);
 
     var roomData = data["data"][0];
     var userData = data["user"];
     var roomId = roomData["id_str"].toString();
+    var mode = cookie.isEmpty
+        ? "游客"
+        : login
+        ? "带登录"
+        : PlayLogin.enabled
+        ? "游客"
+        : "开关关闭";
+    CoreLog.i(
+      "抖音读直播间 $webRid：$mode，"
+      "清晰度 ${douyinQualitySummary(roomData["stream_url"])}",
+    );
 
     // 读取用户唯一ID，用于弹幕连接
     // 似乎这个参数不是必须的，先随机生成一个
@@ -371,10 +408,12 @@ class DouyinSite implements LiveSite, LiveRankSite {
 
   /// 进入直播间前需要先获取cookie
   /// - [webRid] 直播间RID
+  ///
+  /// 网页按游客读，这里也只带内置的匿名 ttwid，不带用户的 Cookie
   Future<String> _getWebCookie(String webRid) async {
     var headResp = await HttpClient.instance.head(
       "https://live.douyin.com/$webRid",
-      header: headers,
+      header: <String, dynamic>{...headers, "cookie": kDefaultCookie},
     );
     var dyCookie = "";
     headResp.headers["set-cookie"]?.forEach((element) {
@@ -406,28 +445,19 @@ class DouyinSite implements LiveSite, LiveRankSite {
         "User-Agent": kDefaultUserAgent,
       },
     );
-
-    var renderData =
-        RegExp(
-          r'\{\\"state\\":\{\\"appStore.*?\]\\n',
-        ).firstMatch(result)?.group(0) ??
-        "";
-    var str = renderData
-        .trim()
-        .replaceAll('\\"', '"')
-        .replaceAll(r"\\", r"\")
-        .replaceAll(']\\n', "");
-    var renderDataJson = json.decode(str);
-    return renderDataJson["state"];
+    return douyinRoomPageState(result);
   }
 
   /// 通过webRid获取直播间Web信息
   /// - [webRid] 直播间RID
-  Future<Map> _getRoomDataByApi(String webRid) async {
+  /// - [login] 为 false 时不带用户的 Cookie，用内置的匿名 ttwid
+  Future<Map> _getRoomDataByApi(String webRid, {bool login = true}) async {
     String serverUrl = "https://live.douyin.com/webcast/room/web/enter/";
 
     // 提前获取 headers
-    var requestHeader = await getRequestHeaders();
+    var requestHeader = login
+        ? await getRequestHeaders()
+        : <String, dynamic>{...headers, "cookie": kDefaultCookie};
 
     // 使用动态 Referer（包含房间号，参考 DouyinLiveRecorder）
     requestHeader["Referer"] = "https://live.douyin.com/$webRid";
@@ -531,6 +561,9 @@ class DouyinSite implements LiveSite, LiveRankSite {
 
   /// 通过roomId获取直播间信息
   /// - [roomId] 直播间ID
+  ///
+  /// webcast.amemv.com 不是 douyin.com，用户的 Cookie 不发过去，
+  /// 只带内置的匿名 ttwid（没登录时一直如此）
   Future<Map> _getRoomDataByRoomId(String roomId) async {
     var result = await HttpClient.instance.getJson(
       'https://webcast.amemv.com/webcast/room/reflow/info/',
@@ -542,7 +575,7 @@ class DouyinSite implements LiveSite, LiveRankSite {
         "version_code": "99.99.99",
         "app_id": 6383,
       },
-      header: await getRequestHeaders(),
+      header: <String, dynamic>{...headers, "cookie": kDefaultCookie},
     );
     return result;
   }
@@ -568,64 +601,65 @@ class DouyinSite implements LiveSite, LiveRankSite {
 
       var options = pullData["options"];
 
-      var qulityList = options?["qualities"];
+      var qulityList = options is Map ? options["qualities"] : null;
+      if (qulityList is! List) {
+        return qualities;
+      }
 
       var streamData = pullData["stream_data"]?.toString() ?? "";
 
-      if (!streamData.startsWith('{')) {
-        var flvList = (detail.data["flv_pull_url"] as Map).values
-            .cast<String>()
-            .toList();
-        var hlsList = (detail.data["hls_pull_url_map"] as Map).values
-            .cast<String>()
-            .toList();
-        for (var quality in qulityList) {
-          int level = quality["level"];
-          List<String> urls = [];
-          var flvIndex = flvList.length - level;
-          if (flvIndex >= 0 && flvIndex < flvList.length) {
-            urls.add(flvList[flvIndex]);
+      // stream_data 是 JSON 时按 sdk_key 取；不是（或解析失败）时按名称从
+      // flv_pull_url / hls_pull_url_map 里取
+      Map? qualityData;
+      if (streamData.startsWith('{')) {
+        try {
+          var decoded = json.decode(streamData);
+          if (decoded is Map && decoded["data"] is Map) {
+            qualityData = decoded["data"];
           }
-          var hlsIndex = hlsList.length - level;
-          if (hlsIndex >= 0 && hlsIndex < hlsList.length) {
-            urls.add(hlsList[hlsIndex]);
-          }
-          var qualityItem = LivePlayQuality(
-            quality: quality["name"],
-            sort: level,
-            data: urls,
-          );
-          if (urls.isNotEmpty) {
-            qualities.add(qualityItem);
-          }
+        } catch (e) {
+          CoreLog.error(e);
         }
-      } else {
-        var qualityData = json.decode(streamData)["data"] as Map;
+      }
 
-        for (var quality in qulityList) {
+      // 每一项单独处理，一项数据有问题时跳过这一项
+      for (var quality in qulityList) {
+        try {
+          if (quality is! Map) {
+            continue;
+          }
+          var name = quality["name"]?.toString() ?? "";
+          if (name.isEmpty) {
+            continue;
+          }
+          var level =
+              asT<int?>(quality["level"]) ??
+              int.tryParse("${quality["level"]}") ??
+              0;
           List<String> urls = [];
-
-          var flvUrl = qualityData[quality["sdk_key"]]?["main"]?["flv"]
-              ?.toString();
-
-          if (flvUrl != null && flvUrl.isNotEmpty) {
-            urls.add(flvUrl);
+          if (qualityData != null) {
+            var stream = qualityData[quality["sdk_key"]?.toString()];
+            var main = stream is Map ? stream["main"] : null;
+            if (main is Map) {
+              var flvUrl = main["flv"]?.toString() ?? "";
+              if (flvUrl.isNotEmpty) {
+                urls.add(flvUrl);
+              }
+              var hlsUrl = main["hls"]?.toString() ?? "";
+              if (hlsUrl.isNotEmpty) {
+                urls.add(hlsUrl);
+              }
+            }
+          } else if (detail.data is Map) {
+            urls = douyinLegacyPlayUrls(detail.data, name);
           }
-          var hlsUrl = qualityData[quality["sdk_key"]]?["main"]?["hls"]
-              ?.toString();
-
-          if (hlsUrl != null && hlsUrl.isNotEmpty) {
-            urls.add(hlsUrl);
-          }
-
-          var qualityItem = LivePlayQuality(
-            quality: quality["name"],
-            sort: quality["level"],
-            data: urls,
-          );
           if (urls.isNotEmpty) {
-            qualities.add(qualityItem);
+            qualities.add(
+              LivePlayQuality(quality: name, sort: level, data: urls),
+            );
           }
+        } catch (e) {
+          CoreLog.error(e);
         }
       }
     } catch (e, stackTrace) {
@@ -652,17 +686,42 @@ class DouyinSite implements LiveSite, LiveRankSite {
   /// iOS 系统画中画（AVPlayer）用的 HLS 地址
   ///
   /// 直播间数据里每个清晰度都同时有 FLV 和 HLS，取所选清晰度的 HLS（见 [parseDouyinHlsUrls]）；
-  /// 取不到时退回清晰度列表里记下的 m3u8 地址
+  /// 取不到时退回清晰度列表里记下的 m3u8 地址。
+  /// 所选清晰度是 HEVC 或没有 HLS 时改用别的一档，servedQuality 是那一档的
+  /// 名称，servedNote 按原因写。
+  /// 所选清晰度是 HEVC、H.264 里也没有带 HLS 的一档时返回 null
+  /// （App 改用 mpv 画中画）：清晰度列表里的 m3u8 是 HEVC 的 TS，
+  /// 不交给 AVPlayer
   @override
   Future<LivePlayUrl?> getAvPlayerUrls({
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
+    String? served;
+    var hevc = false;
+    var hevcOnly = false;
     var urls = parseDouyinHlsUrls(
       detail.data,
       quality: quality.quality,
       level: quality.sort,
+      served: (name, isHevc) {
+        served = name;
+        hevc = isHevc;
+      },
+      hevcOnly: () => hevcOnly = true,
     );
+    if (hevcOnly) {
+      return null;
+    }
+    if (urls.isNotEmpty && served != null && served != quality.quality) {
+      return LivePlayUrl(
+        urls: urls,
+        servedQuality: served,
+        servedNote: hevc
+            ? "画中画不支持 HEVC 编码，已改用 H.264 编码的一档".t
+            : "所选清晰度没有可用于画中画的地址".t,
+      );
+    }
     if (urls.isEmpty && quality.data is List) {
       urls = (quality.data as List)
           .map((e) => e.toString())
@@ -849,17 +908,38 @@ class DouyinSite implements LiveSite, LiveRankSite {
   }
 }
 
+/// 日志用：stream_url 里列出的清晰度，如“原画/蓝光/超清”。
+/// 抖音标了 disable 的一档后面加“(disable)”；没有列表时是“无”
+String douyinQualitySummary(dynamic streamUrl) {
+  var liveCoreData = streamUrl is Map ? streamUrl["live_core_sdk_data"] : null;
+  var pullData = liveCoreData is Map ? liveCoreData["pull_data"] : null;
+  var options = pullData is Map ? pullData["options"] : null;
+  var list = options is Map ? options["qualities"] : null;
+  var items = [
+    for (var item in list is List ? list : const [])
+      if (item is Map && "${item["name"] ?? ""}".isNotEmpty)
+        "${item["name"]}"
+            "${"${item["disable"] ?? 0}" == "0" ? "" : "(disable)"}",
+  ];
+  return items.isEmpty ? "无" : items.reversed.join("/");
+}
+
 /// 从抖音直播间的 stream_url 里取出清晰度 [quality]（等级 [level]）的 HLS 地址
 ///
 /// 对应关系和 [DouyinSite.getPlayQualites] 一样：
 /// - live_core_sdk_data.pull_data.stream_data 是 JSON 时，按 options.qualities 里
 ///   同名清晰度的 sdk_key 取 data[sdk_key].main.hls；
-/// - 否则按等级从 hls_pull_url_map 里取（第 length - level 个）。
+/// - 否则按名称从 hls_pull_url_map 里取（见 [douyinLegacyPlayUrls]）。
+/// 改用别的一档时，用那一档的名称调用 [served]，hevc 为 true 表示原因是
+/// 所选清晰度为 HEVC（否则是这一档没有 HLS 地址）。
+/// 所选清晰度是 HEVC、H.264 里也没有带 HLS 的一档时调用 [hevcOnly]。
 /// 没有时返回空列表
 List<String> parseDouyinHlsUrls(
   dynamic streamUrl, {
   required String quality,
   required int level,
+  void Function(String quality, bool hevc)? served,
+  void Function()? hevcOnly,
 }) {
   if (streamUrl is! Map) {
     return [];
@@ -877,77 +957,329 @@ List<String> parseDouyinHlsUrls(
   var streamData = pullData is Map
       ? pullData["stream_data"]?.toString() ?? ""
       : "";
+  Map? data;
   if (streamData.startsWith("{")) {
-    Map? data;
     try {
       var decoded = json.decode(streamData);
       data = decoded is Map && decoded["data"] is Map ? decoded["data"] : null;
     } catch (_) {
       data = null;
     }
-    Map? mainOf(Map item) {
-      var stream = data?[item["sdk_key"]?.toString()];
-      var main = stream is Map ? stream["main"] : null;
-      return main is Map ? main : null;
-    }
+  }
+  // stream_data 不是 JSON 时没有 main，只看 v_codec
+  Map? mainOf(Map item) {
+    var stream = data?[item["sdk_key"]?.toString()];
+    var main = stream is Map ? stream["main"] : null;
+    return main is Map ? main : null;
+  }
 
-    // HEVC 的 HLS 是 TS 封装，AVPlayer 播不了（HEVC 只能用 fMP4）
-    bool hevc(Map item) {
-      var codec = item["v_codec"]?.toString() ?? "";
-      var params = mainOf(item)?["sdk_params"];
-      try {
-        var decoded = params is String ? json.decode(params) : params;
-        if (decoded is Map) {
-          codec = "$codec ${decoded["VCodec"] ?? ""}";
-        }
-      } catch (_) {}
-      codec = codec.toLowerCase();
-      return codec.contains("265") ||
-          codec.contains("hevc") ||
-          codec.contains("bytevc1");
-    }
+  // HEVC 的 HLS 是 TS 封装，AVPlayer 播不了（HEVC 只能用 fMP4）
+  bool hevc(Map item) {
+    var codec = item["v_codec"]?.toString() ?? "";
+    var params = mainOf(item)?["sdk_params"];
+    try {
+      var decoded = params is String ? json.decode(params) : params;
+      if (decoded is Map) {
+        codec = "$codec ${decoded["VCodec"] ?? ""}";
+      }
+    } catch (_) {}
+    codec = codec.toLowerCase();
+    return codec.contains("265") ||
+        codec.contains("hevc") ||
+        codec.contains("bytevc1");
+  }
 
-    var options = pullData["options"];
-    var qualities = options is Map ? options["qualities"] : null;
-    var items = (qualities is List ? qualities : const [])
-        .whereType<Map>()
-        .toList();
-    var matched = items.where((e) => e["name"]?.toString() == quality).toList()
-      // 同名时用等级区分
-      ..sort(
-        (a, b) =>
-            (asT<int?>(a["level"]) == level ? 0 : 1) -
-            (asT<int?>(b["level"]) == level ? 0 : 1),
-      );
+  var options = pullData is Map ? pullData["options"] : null;
+  var qualities = options is Map ? options["qualities"] : null;
+  var items = (qualities is List ? qualities : const [])
+      .whereType<Map>()
+      .toList();
+  var matched = items.where((e) => e["name"]?.toString() == quality).toList()
+    // 同名时用等级区分
+    ..sort(
+      (a, b) =>
+          (asT<int?>(a["level"]) == level ? 0 : 1) -
+          (asT<int?>(b["level"]) == level ? 0 : 1),
+    );
+  // H.264 里等级最高的一档开始
+  List<Map> h264() => items.where((e) => !hevc(e)).toList()
+    ..sort(
+      (a, b) => (asT<int?>(b["level"]) ?? 0).compareTo(
+        asT<int?>(a["level"]) ?? 0,
+      ),
+    );
+  if (data != null) {
     for (var item in matched.where((e) => !hevc(e))) {
       add(mainOf(item)?["hls"]);
     }
     if (urls.isEmpty && matched.isNotEmpty) {
-      // 所选清晰度是 HEVC：改用 H.264 里等级最高的
-      var h264 = items.where((e) => !hevc(e)).toList()
-        ..sort(
-          (a, b) => (asT<int?>(b["level"]) ?? 0).compareTo(
-            asT<int?>(a["level"]) ?? 0,
-          ),
-        );
-      for (var item in h264) {
+      // 所选清晰度是 HEVC 或没有 HLS：改用 H.264 里等级最高的
+      var isHevc = matched.any(hevc);
+      for (var item in h264()) {
         add(mainOf(item)?["hls"]);
         if (urls.isNotEmpty) {
+          var name = item["name"]?.toString() ?? "";
+          if (name.isNotEmpty) {
+            served?.call(name, isHevc);
+          }
           break;
         }
+      }
+      if (urls.isEmpty && isHevc) {
+        hevcOnly?.call();
       }
     }
     return urls;
   }
-  var hlsMap = streamUrl["hls_pull_url_map"];
-  if (hlsMap is Map) {
-    var hlsList = hlsMap.values.toList();
-    var index = hlsList.length - level;
-    if (index >= 0 && index < hlsList.length) {
-      add(hlsList[index]);
+  if (matched.isNotEmpty && matched.every(hevc)) {
+    // 所选清晰度是 HEVC：按名称改用 H.264 里等级最高、有 HLS 的一档
+    for (var item in h264()) {
+      var name = item["name"]?.toString() ?? "";
+      if (name.isEmpty) {
+        continue;
+      }
+      for (var url in douyinLegacyPlayUrls(streamUrl, name)) {
+        add(url);
+      }
+      if (urls.isNotEmpty) {
+        served?.call(name, true);
+        break;
+      }
     }
+    if (urls.isEmpty) {
+      hevcOnly?.call();
+    }
+    return urls;
+  }
+  for (var url in douyinLegacyPlayUrls(streamUrl, quality)) {
+    add(url);
   }
   return urls;
+}
+
+/// flv_pull_url / hls_pull_url_map 的键对应的清晰度名称，
+/// stream_url 里没有 resolution_name 时用
+const Map<String, String> _kDouyinResolutionNames = {
+  "ORIGION": "原画",
+  "FULL_HD1": "蓝光",
+  "HD1": "超清",
+  "SD2": "高清",
+  "SD1": "标清",
+};
+
+/// stream_data 不是 JSON 时，清晰度 [name] 的 FLV 和 HLS 地址（先 FLV 后 HLS）
+///
+/// flv_pull_url / hls_pull_url_map 的顺序和等级无关，按名称对应的键取：
+/// 键名用 resolution_name，没有时用 [_kDouyinResolutionNames]。
+/// 原画（ORIGION）不在表里时，用顶层的 rtmp_pull_url / hls_pull_url，
+/// 前提是它不是表里已有的某一档，也不是看得出的转码档或纯音频
+/// （见 [_douyinMaybeSource]）。对不上时返回空列表
+List<String> douyinLegacyPlayUrls(Map streamUrl, String name) {
+  String? key;
+  var names = streamUrl["resolution_name"];
+  if (names is Map) {
+    for (var entry in names.entries) {
+      if (entry.value?.toString() == name) {
+        key = entry.key.toString();
+        break;
+      }
+    }
+  }
+  if (key == null) {
+    for (var entry in _kDouyinResolutionNames.entries) {
+      if (entry.value == name) {
+        key = entry.key;
+        break;
+      }
+    }
+  }
+  if (key == null) {
+    return [];
+  }
+  String pathOf(dynamic url) {
+    var text = url?.toString() ?? "";
+    return Uri.tryParse(text)?.path ?? text;
+  }
+
+  String pick(String mapKey, String topKey) {
+    var map = streamUrl[mapKey];
+    var url = map is Map ? map[key]?.toString() ?? "" : "";
+    if (url.isEmpty && key == "ORIGION") {
+      var top = streamUrl[topKey]?.toString() ?? "";
+      var listed = map is Map ? map.values.map(pathOf).toSet() : <String>{};
+      if (top.startsWith("http") &&
+          !listed.contains(pathOf(top)) &&
+          _douyinMaybeSource(top)) {
+        url = top;
+      }
+    }
+    return url;
+  }
+
+  return [
+    pick("flv_pull_url", "rtmp_pull_url"),
+    pick("hls_pull_url_map", "hls_pull_url"),
+  ].where((e) => e.isNotEmpty).toList();
+}
+
+/// 顶层地址是直播间的默认档，不一定是源流（源流如 stream-…_or4）。
+/// 文件名带转码档的后缀（_md、_ld、_sd、_hd、_uhd）或带 only_audio=1
+/// （纯音频）时不是源流。纯音频按参数判断：没有后缀的 stream-….flv
+/// 可能是别的推流方式的源流。HLS 也有 stream-…_or4/playlist.m3u8 的写法
+bool _douyinMaybeSource(String url) {
+  var uri = Uri.tryParse(url);
+  var audio = RegExp(r"[?&]only_audio=([^&#]*)").firstMatch(url)?.group(1);
+  if (audio != null && audio.isNotEmpty && audio != "0") {
+    return false;
+  }
+  var segments = [
+    for (var e in uri?.pathSegments ?? const <String>[])
+      if (e.isNotEmpty) e,
+  ];
+  if (segments.isEmpty) {
+    return false;
+  }
+  var stem = segments.last;
+  var dot = stem.lastIndexOf(".");
+  if (dot > 0) {
+    stem = stem.substring(0, dot);
+  }
+  if ((stem == "playlist" || stem == "index") && segments.length > 1) {
+    stem = segments[segments.length - 2];
+  }
+  var at = stem.lastIndexOf("_");
+  if (at < 0) {
+    return true;
+  }
+  var tier = stem.substring(at + 1).toLowerCase();
+  return !const {"md", "ld", "sd", "hd", "uhd"}.contains(tier);
+}
+
+/// 抖音直播间网页里的页面数据（state），取不到时抛出异常
+///
+/// stream_url 的 stream_data 在网页里是对文本块的引用（如 "$13"），
+/// 这里换成文本块的原文（各档的 JSON），和接口返回的一样
+Map douyinRoomPageState(String html) {
+  var renderData =
+      RegExp(
+        r'\{\\"state\\":\{\\"appStore.*?\]\\n',
+      ).firstMatch(html)?.group(0) ??
+      "";
+  var str = renderData
+      .trim()
+      .replaceAll('\\"', '"')
+      .replaceAll(r"\\", r"\")
+      .replaceAll(']\\n', "");
+  var renderDataJson = json.decode(str);
+  Map state = renderDataJson["state"];
+  try {
+    var room = state["roomStore"]?["roomInfo"]?["room"];
+    var streamUrl = room is Map ? room["stream_url"] : null;
+    var liveCoreData = streamUrl is Map
+        ? streamUrl["live_core_sdk_data"]
+        : null;
+    var pullData = liveCoreData is Map ? liveCoreData["pull_data"] : null;
+    var ref = pullData is Map ? pullData["stream_data"]?.toString() : null;
+    var match = RegExp(r'^\$([0-9a-f]+)$').firstMatch(ref ?? "");
+    if (match != null) {
+      var text = douyinPageTextChunk(html, match.group(1)!);
+      var decoded = text != null && text.startsWith("{")
+          ? json.decode(text)
+          : null;
+      if (decoded is Map && decoded["data"] is Map) {
+        pullData["stream_data"] = text;
+      }
+    }
+  } catch (e) {
+    CoreLog.error(e);
+  }
+  return state;
+}
+
+/// 网页（React 服务端渲染）里编号为 [id] 的文本块原文，找不到时返回 null
+///
+/// 数据分在多个 self.__pace_f.push([1,"…"]) 的字符串里，连起来后
+/// 每一行是 "<十六进制编号>:<类型>…"。文本块是 "<id>:T<十六进制字节数>,"，
+/// 后面紧跟这么多字节（UTF-8）的原文。原文后面不一定有换行，
+/// 下一行可能直接接着；别的行到换行为止。所以逐行往下走，文本块按字节数跳过
+String? douyinPageTextChunk(String html, String id) {
+  const push = 'self.__pace_f.push([1,"';
+  var payload = StringBuffer();
+  var at = html.indexOf(push);
+  while (at >= 0) {
+    var begin = at + push.length - 1;
+    // 找到字符串结尾的引号（跳过转义）
+    var end = begin + 1;
+    while (end < html.length && html.codeUnitAt(end) != 0x22) {
+      end += html.codeUnitAt(end) == 0x5c ? 2 : 1;
+    }
+    if (end >= html.length) {
+      break;
+    }
+    try {
+      payload.write(json.decode(html.substring(begin, end + 1)));
+    } catch (_) {}
+    at = html.indexOf(push, end + 1);
+  }
+  var bytes = utf8.encode(payload.toString());
+  bool isHex(int c) => (c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66);
+  // 从 [from] 起读十六进制数字，返回读完的位置
+  int hexEnd(int from) {
+    var at = from;
+    while (at < bytes.length && isHex(bytes[at])) {
+      at++;
+    }
+    return at;
+  }
+
+  // 下一行的开头
+  int nextLine(int from) {
+    var at = bytes.indexOf(0x0a, from);
+    return at < 0 ? bytes.length : at + 1;
+  }
+
+  var pos = 0;
+  while (pos < bytes.length) {
+    var start = pos;
+    var idEnd = hexEnd(start);
+    if (idEnd == start || idEnd >= bytes.length || bytes[idEnd] != 0x3a) {
+      // 不是一行的开头（空行等）：到下一行
+      pos = nextLine(start);
+      continue;
+    }
+    var rowId = String.fromCharCodes(bytes, start, idEnd);
+    var tag = idEnd + 1;
+    if (tag >= bytes.length || bytes[tag] != 0x54) {
+      pos = nextLine(tag);
+      continue;
+    }
+    var sizeEnd = hexEnd(tag + 1);
+    if (sizeEnd == tag + 1 ||
+        sizeEnd >= bytes.length ||
+        bytes[sizeEnd] != 0x2c) {
+      pos = nextLine(tag);
+      continue;
+    }
+    var size = int.parse(
+      String.fromCharCodes(bytes, tag + 1, sizeEnd),
+      radix: 16,
+    );
+    var begin = sizeEnd + 1;
+    var end = begin + size;
+    if (end > bytes.length) {
+      // 文本块被截断，后面的行也对不上了
+      return null;
+    }
+    if (rowId == id) {
+      try {
+        return utf8.decode(bytes.sublist(begin, end));
+      } catch (_) {
+        return null;
+      }
+    }
+    pos = end;
+  }
+  return null;
 }
 
 /// 从抖音直播首页取出分类数组（categoryData）的 JSON 文本，找不到时返回 null。

@@ -60,44 +60,87 @@ class KickHttp {
     return _dio(method, url, headers, body);
   }
 
+  /// curl 的命令行参数。请求头和请求体不在这里：命令行别的进程读得到，登录令牌
+  /// （Authorization、Cookie）不能出现在里面，改由标准输入交给 curl（[curlConfig]）
+  static List<String> curlArgs(String method, Uri url) => [
+        "-s",
+        "--compressed",
+        "--max-time",
+        "20",
+        "-X",
+        method,
+        "-w",
+        "\n%{http_code}",
+        "--config",
+        "-",
+        url.toString(),
+      ];
+
+  /// 启动 curl（测试里换掉，看实际交给它的命令行参数）
+  static Future<Process> Function(String executable, List<String> arguments)
+      startCurl = Process.start;
+
+  /// 交给 curl 的配置（--config -，从标准输入读）：每个请求头一行，请求体一行。
+  /// 请求体用 data-raw（原样发送，开头的 @ 不当成文件名）。
+  /// 配置里带不了 NUL 和 Ctrl-Z（[curlCanCarry]），带着它们的请求不发
+  static String curlConfig(Map<String, String> headers, String? body) {
+    var out = StringBuffer();
+    headers.forEach((key, value) {
+      out.writeln('header = "${_curlQuote("$key: $value")}"');
+    });
+    if (body != null) {
+      out.writeln('data-raw = "${_curlQuote(body)}"');
+    }
+    return out.toString();
+  }
+
+  /// curl 配置里双引号内的写法：反斜杠、双引号、换行、回车、制表符要转义
+  static String _curlQuote(String text) => text
+      .replaceAll(r"\", r"\\")
+      .replaceAll('"', r'\"')
+      .replaceAll("\n", r"\n")
+      .replaceAll("\r", r"\r")
+      .replaceAll("\t", r"\t");
+
+  /// 这份配置 curl 能不能原样读到：NUL 会把一行截断，Windows 上 Ctrl-Z 被当成文件结束，
+  /// 转义也带不过去。Kick 的请求体都是 JSON（控制字符已转义），平常不会有
+  static bool curlCanCarry(String config) =>
+      !config.contains("\u0000") && !config.contains("\u001a");
+
+  /// curl 这一次算不算失败（[status] 是它报的 HTTP 状态码，没有时为 0）。
+  /// 没有状态码的非零退出都算。有状态码时，响应肯定没收全的也算：18（比 Content-Length 少）、
+  /// 28（超时）。别的退出码照旧按状态码处理，它们有的出在响应收全以后（对方没有正常关闭连接）
+  static bool curlFailed(int exitCode, int status) =>
+      exitCode != 0 && (status == 0 || exitCode == 18 || exitCode == 28);
+
   static Future<KickHttpResponse> _curl(
     String method,
     Uri url,
     Map<String, String> headers,
     String? body,
   ) async {
-    var args = <String>[
-      "-s",
-      "--compressed",
-      "--max-time",
-      "20",
-      "-X",
-      method,
-      "-w",
-      "\n%{http_code}",
-    ];
-    headers.forEach((key, value) {
-      args.addAll(["-H", "$key: $value"]);
-    });
-    if (body != null) {
-      args.addAll(["--data-binary", "@-"]);
+    var config = curlConfig(headers, body);
+    if (!curlCanCarry(config)) {
+      // 发出去的会是截短的请求：不发
+      throw CoreError("请求 Kick 失败".t);
     }
-    args.add(url.toString());
-    var process = await Process.start(
+    var process = await startCurl(
       Platform.isWindows ? "curl.exe" : "curl",
-      args,
+      curlArgs(method, url),
     );
-    if (body != null) {
-      process.stdin.add(utf8.encode(body));
+    try {
+      process.stdin.add(utf8.encode(config));
+      await process.stdin.close();
+    } on IOException {
+      // curl 没读完配置就退出了（比如一行超过它的上限）：下面按它的退出码报错
     }
-    await process.stdin.close();
     var output = process.stdout.transform(utf8.decoder).join();
     process.stderr.drain<void>();
     var exitCode = await process.exitCode;
     var text = await output;
     var split = text.lastIndexOf("\n");
     var status = int.tryParse(split >= 0 ? text.substring(split + 1) : "") ?? 0;
-    if (exitCode != 0 && status == 0) {
+    if (curlFailed(exitCode, status)) {
       throw CoreError("请求 Kick 失败(curl {exitCode})".tf({"exitCode": exitCode}));
     }
     return KickHttpResponse(status, split >= 0 ? text.substring(0, split) : "");

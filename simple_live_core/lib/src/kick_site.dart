@@ -417,19 +417,33 @@ class KickSite
     if (playbackUrl.isEmpty) {
       return [];
     }
-    var variants = await _getVariants(playbackUrl);
+    return hlsQualities(await _getVariants(playbackUrl)).qualities;
+  }
+
+  /// 把主播放列表的码流排好序（[sortHlsVariants]），做成一一对应的清晰度列表。
+  ///
+  /// 源画只认 VIDEO 组 chunked（Amazon IVS 给源画的组名）。有的频道列表里只有
+  /// 转码（最高 720p60 或 720p30），这时不标源画；不按“排在最前”来猜
+  static ({List<HlsVariant> variants, List<LivePlayQuality> qualities})
+  hlsQualities(List<HlsVariant> parsed) {
+    var variants = sortHlsVariants(parsed);
     var qualities = <LivePlayQuality>[];
     for (var i = 0; i < variants.length; i++) {
       var v = variants[i];
       var name = v.audioOnly ? "仅音频" : v.name;
-      if (i == 0 && !v.audioOnly) {
+      if (v.source) {
         name = "{name}(源画)".tf({"name": name});
       }
       qualities.add(
-        LivePlayQuality(quality: name, data: v.id, sort: variants.length - i),
+        LivePlayQuality(
+          quality: name,
+          data: v.id,
+          sort: variants.length - i,
+          audioOnly: v.audioOnly,
+        ),
       );
     }
-    return qualities;
+    return (variants: variants, qualities: qualities);
   }
 
   @override
@@ -446,14 +460,13 @@ class KickSite
     if (playbackUrl.isEmpty) {
       return LivePlayUrl(urls: []);
     }
-    var variants = await _getVariants(playbackUrl);
-    var matched = variants.where((e) => e.id == quality.data).toList();
-    var urls = (matched.isNotEmpty ? matched : variants.take(1))
-        .map((e) => e.url)
-        .toList();
+    var list = hlsQualities(await _getVariants(playbackUrl));
+    var pick = pickHlsVariant(list.variants, list.qualities, quality);
     return LivePlayUrl(
-      urls: urls,
+      urls: [?pick?.variant.url],
       headers: {"user-agent": kUserAgent, "referer": "https://kick.com/"},
+      servedQuality: pick?.servedQuality,
+      servedNote: pick?.servedNote,
     );
   }
 

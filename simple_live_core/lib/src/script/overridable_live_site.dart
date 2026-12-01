@@ -10,7 +10,7 @@
 //   内置的 data、danmakuData 里可能有登录的 Cookie、uid，不交给脚本。
 // - 内置代码从不拿到脚本的数据：room 被替换时，没有替换的 qualities、playUrls、弹幕用内置
 //   room() 的结果（第一次用到时读取一次）；脚本给的清晰度（ScriptQualityData）交给内置代码前
-//   按名字换成内置的清晰度。
+//   按名字换成内置的清晰度，没有同名的按位置换，播放地址的 servedQuality 写上实际的那一档。
 
 import 'dart:async';
 
@@ -49,6 +49,23 @@ bool _expandable(dynamic v) =>
 
 String _errorText(Object e) => e is CoreError ? e.message : e.toString();
 
+/// 没有同名的内置清晰度时：脚本列表里的位置按比例对到内置列表（第一个对第一个、
+/// 最后一个对最后一个）。有画面的只对有画面的，只有声音的对只有声音的（内置没有时对有画面的）
+LivePlayQuality _byPosition(
+  List<LivePlayQuality> list,
+  ScriptQualityData data,
+  bool audioOnly,
+) {
+  var pool = list.where((e) => e.audioOnly == audioOnly).toList();
+  if (pool.isEmpty) pool = list.where((e) => !e.audioOnly).toList();
+  if (pool.isEmpty) pool = list;
+  if (data.count <= 1 || pool.length == 1) {
+    return audioOnly ? pool.last : pool.first;
+  }
+  var index = data.index.clamp(0, data.count - 1);
+  return pool[(index * (pool.length - 1) / (data.count - 1)).round()];
+}
+
 /// 内置平台的 LiveSite 函数先看修正（用法见文件开头）
 mixin OverridableLiveSite on LiveSite {
   /// App 设置：查这个平台当前生效的修正。每次调用都查，开关、安装、删除后马上生效
@@ -75,7 +92,9 @@ mixin OverridableLiveSite on LiveSite {
     return b != null && b.has(fn) ? b : null;
   }
 
-  /// 调用脚本之前：声明了 useAccount 的修正拿到当前的帐号（只到后台 isolate）
+  /// 调用脚本之前：声明了 useAccount 的修正拿到当前的帐号（只到后台 isolate）。
+  /// 关了“播放时使用登录账号”时照常给：后台按开关把取清晰度、播放地址的请求按游客发
+  /// （只替换 kLiveSourcePlayFunctions 的修正全部按游客发），脚本据此知道帐号登录着
   ScriptLiveSite _prepare(LiveSourceOverrideBinding b) {
     var site = b.site;
     site.accountAuth = b.info.useAccount ? overrideAccountAuth() : null;
@@ -276,20 +295,32 @@ mixin OverridableLiveSite on LiveSite {
   Map<String, dynamic> _qualityArg(LivePlayQuality quality) =>
       quality.data is ScriptQualityData
       ? scriptQualityArg(quality)
-      : scriptBuiltInQualityArg(quality);
+      : scriptBuiltInQualityArg(
+          LivePlayQuality(
+            quality: quality.quality,
+            data: overrideQualityData(quality.data),
+            sort: quality.sort,
+            audioOnly: quality.audioOnly,
+          ),
+        );
 
-  /// 交给内置代码的清晰度：脚本给的按名字换成内置的（没有同名的用第一个）
+  /// 内置清晰度的 data 交给修正脚本的样子（能转成 JSON 时原样，否则为 null）；
+  /// data 里有签名、uid 的平台只给公开的部分
+  dynamic overrideQualityData(dynamic data) => data;
+
+  /// 交给内置代码的清晰度：脚本给的按名字换成内置的；没有同名的按在列表里的位置换
   Future<LivePlayQuality> _builtInQuality(
     LiveRoomDetail builtInDetail,
     LivePlayQuality quality,
   ) async {
-    if (quality.data is! ScriptQualityData) return quality;
+    var data = quality.data;
+    if (data is! ScriptQualityData) return quality;
     var list = await super.getPlayQualites(detail: builtInDetail);
     if (list.isEmpty) throw CoreError("{name}：没有可用的清晰度".tf({"name": name}));
-    return list.firstWhere(
-      (e) => e.quality == quality.quality,
-      orElse: () => list.first,
-    );
+    for (var e in list) {
+      if (e.quality == quality.quality) return e;
+    }
+    return _byPosition(list, data, quality.audioOnly);
   }
 
   @override
@@ -300,14 +331,8 @@ mixin OverridableLiveSite on LiveSite {
     if (b != null) {
       try {
         var list = await _prepare(b).qualitiesFor(_roomArg(detail));
-        return [
-          for (var q in list)
-            LivePlayQuality(
-              quality: q.quality,
-              sort: q.sort,
-              data: ScriptQualityData(q.data, b.site.id),
-            ),
-        ];
+        if (list.isNotEmpty || !b.fallback) return _wrap(list, b);
+        _logFallback(b, "qualities", "没有返回清晰度");
       } catch (e) {
         if (!b.fallback) rethrow;
         _logFallback(b, "qualities", e);
@@ -316,26 +341,67 @@ mixin OverridableLiveSite on LiveSite {
     return super.getPlayQualites(detail: await _builtInDetail(detail));
   }
 
+  /// 脚本的清晰度：data 包成 ScriptQualityData，记下同类里的位置
+  List<LivePlayQuality> _wrap(
+    List<LivePlayQuality> list,
+    LiveSourceOverrideBinding b,
+  ) {
+    var audio = list.where((q) => q.audioOnly).length;
+    var counts = [list.length - audio, audio];
+    var seen = [0, 0];
+    return [
+      for (var q in list)
+        LivePlayQuality(
+          quality: q.quality,
+          sort: q.sort,
+          audioOnly: q.audioOnly,
+          data: ScriptQualityData(
+            q.data is ScriptRenamedData
+                ? (q.data as ScriptRenamedData).data
+                : q.data,
+            b.site.id,
+            index: seen[q.audioOnly ? 1 : 0]++,
+            count: counts[q.audioOnly ? 1 : 0],
+            name: q.data is ScriptRenamedData
+                ? (q.data as ScriptRenamedData).name
+                : null,
+          ),
+        ),
+    ];
+  }
+
   @override
   Future<LivePlayUrl> getPlayUrls({
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
     var b = _binding("playUrls");
+    var failed = false;
     if (b != null && _scriptTakes(b, quality)) {
       try {
-        return await _prepare(
+        var url = await _prepare(
           b,
         ).playUrlsFor(_roomArg(detail), _qualityArg(quality));
+        if (url.urls.isNotEmpty || !b.fallback) return url;
+        _logFallback(b, "playUrls", "没有返回播放地址");
       } catch (e) {
         if (!b.fallback) rethrow;
         _logFallback(b, "playUrls", e);
       }
+      failed = true;
     }
     var d = await _builtInDetail(detail);
-    return super.getPlayUrls(
-      detail: d,
-      quality: await _builtInQuality(d, quality),
+    var q = await _builtInQuality(d, quality);
+    var url = await super.getPlayUrls(detail: d, quality: q);
+    if (q.quality == quality.quality || url.servedQuality != null) return url;
+    // 脚本的清晰度换成了别的名字的内置清晰度：告诉 App 实际放的是哪一档
+    return LivePlayUrl(
+      urls: url.urls,
+      headers: url.headers,
+      servedQuality: q.quality,
+      servedNote: failed
+          ? "直播源修正读取播放地址失败，已改用内置的清晰度".t
+          : "直播源修正已关闭或已更换，已改用内置的清晰度".t,
     );
   }
 
@@ -355,15 +421,16 @@ mixin OverridableLiveSite on LiveSite {
         _logFallback(b, "avPlayerUrls", e);
       }
     }
-    if (detail.danmakuData is! ScriptDanmakuArgs &&
-        quality.data is! ScriptQualityData) {
+    // 脚本给的清晰度不换成内置的（同名的也可能不是同一路流）：
+    // 没有系统画中画的地址，App 用 mpv 画中画
+    if (quality.data is ScriptQualityData) return null;
+    if (detail.danmakuData is! ScriptDanmakuArgs) {
       return super.getAvPlayerUrls(detail: detail, quality: quality);
     }
-    // 直播间或清晰度是脚本给的：换成内置的；换不了时没有系统画中画的地址（App 用 mpv 画中画）
+    // 直播间是脚本给的：换成内置的；换不了时同样没有系统画中画的地址
     try {
       var d = await _builtInDetail(detail);
-      var q = await _builtInQuality(d, quality);
-      return await super.getAvPlayerUrls(detail: d, quality: q);
+      return await super.getAvPlayerUrls(detail: d, quality: quality);
     } catch (e) {
       CoreLog.w("[$name] 系统画中画的地址读取失败：${_errorText(e)}");
       return null;
@@ -492,6 +559,11 @@ class OverridableDouyuSite extends DouyuSite with OverridableLiveSite {
 }
 
 class OverridableHuyaSite extends HuyaSite with OverridableLiveSite {
+  /// 只给码率（线路里有防盗链参数、主播 uid，不交给脚本）
+  @override
+  dynamic overrideQualityData(dynamic data) =>
+      data is Map ? {"bitRate": data["bitRate"]} : null;
+
   @override
   Future<LiveSearchAllResult> searchAll(String keyword, {int page = 1}) =>
       overrideSearchAll(

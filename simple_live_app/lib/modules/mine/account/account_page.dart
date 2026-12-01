@@ -12,6 +12,7 @@ import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
+import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/kick_account_service.dart';
 import 'package:simple_live_app/services/twitch_account_service.dart';
 import 'package:simple_live_app/services/youtube_account_service.dart';
@@ -44,7 +45,7 @@ class AccountPage extends GetView<AccountController> {
               title: Text("哔哩哔哩".t),
               subtitle: _subtitle(
                 Constant.kBiliBili,
-                Text(BiliBiliAccountService.instance.name.value.t),
+                Text(BiliBiliAccountService.instance.displayName.t),
               ),
               trailing: BiliBiliAccountService.instance.logined.value
                   ? const Icon(Icons.logout)
@@ -72,16 +73,25 @@ class AccountPage extends GetView<AccountController> {
               onTap: controller.douyuTap,
             ),
           ),
-          ListTile(
-            leading: Image.asset(
-              'assets/images/huya.png',
-              width: 36,
-              height: 36,
+          Obx(
+            () => ListTile(
+              leading: Image.asset(
+                'assets/images/huya.png',
+                width: 36,
+                height: 36,
+              ),
+              title: Text("虎牙直播".t),
+              subtitle: _subtitle(
+                Constant.kHuya,
+                Text(HuyaAccountService.instance.logined.value
+                    ? HuyaAccountService.instance.name.value.t
+                    : "看直播不用登录，登录后可看需登录的清晰度".t),
+              ),
+              trailing: HuyaAccountService.instance.logined.value
+                  ? const Icon(Icons.logout)
+                  : const Icon(Icons.chevron_right),
+              onTap: controller.huyaTap,
             ),
-            title: Text("虎牙直播".t),
-            subtitle: _subtitle(Constant.kHuya, Text("不用登录".t)),
-            enabled: false,
-            trailing: const Icon(Icons.chevron_right),
           ),
           Obx(
             () => ListTile(

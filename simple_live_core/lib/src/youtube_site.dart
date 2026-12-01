@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:simple_live_core/src/account_follows/youtube_account_follows.dart';
 import 'package:simple_live_core/src/common/avplayer_url.dart';
 import 'package:simple_live_core/src/common/core_error.dart';
 import 'package:simple_live_core/src/common/core_log.dart';
 import 'package:simple_live_core/src/common/hls_master.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
+import 'package:simple_live_core/src/common/play_login.dart';
 import 'package:simple_live_core/src/common/room_area.dart';
 import 'package:simple_live_core/src/common/search_parser.dart';
+import 'package:simple_live_core/src/common/youtube_adaptive.dart';
+import 'package:simple_live_core/src/common/youtube_adaptive_relay.dart';
 import 'package:simple_live_core/src/common/youtube_hls_relay.dart';
 import 'package:simple_live_core/src/common/youtube_innertube.dart';
 import 'package:simple_live_core/src/common/youtube_parser.dart';
@@ -42,9 +47,20 @@ class YouTubeSite
   @override
   String name = "YouTube";
 
-  /// 登录凭据（读写账号关注用），未登录时为空
+  /// 登录凭据（读写账号关注用），未登录时为空。播放不用（见 [_getVariants]），
+  /// 所以“播放时使用登录账号”（[PlayLogin.enabled]）不影响 YouTube 取流
   @override
   YouTubeCredentials credentials = YouTubeCredentials();
+
+  /// 存了登录（谷歌授权或网页 Cookie）
+  bool get _loggedIn => credentials.hasOAuth || credentials.hasCookie;
+
+  static final StreamController<YouTubeRelayServed> _relayServed =
+      StreamController<YouTubeRelayServed>.broadcast();
+
+  /// 本机中转换地址时实际播放的一档变了（见 [YouTubeRelayServed]）。
+  /// 播放不中断、App 不会重新取地址，清晰度显示要靠它更新
+  static Stream<YouTubeRelayServed> get relayServed => _relayServed.stream;
 
   /// YouTube 官方“直播”频道，频道页按“正在直播”“新闻”“游戏”“体育”分栏列出直播
   static const String kLiveDestination = "UC4R8DWoMoI7CAwX8_LjQHig";
@@ -75,7 +91,7 @@ class YouTubeSite
   final Map<String, ({String videoId, DateTime time})> _videoHints = {};
 
   /// 最近一次读取的码流，选清晰度后紧接着取地址时复用
-  ({String videoId, DateTime time, List<HlsVariant> variants})? _lastVariants;
+  ({String videoId, DateTime time, _YouTubeStreams streams})? _lastVariants;
 
   @override
   LiveDanmaku getDanmaku() => YouTubeDanmaku(site: this);
@@ -535,14 +551,37 @@ class YouTubeSite
   }
 
   /// 读取直播的各路码流
-  Future<List<HlsVariant>> _getVariants(String videoId) async {
+  ///
+  /// 播放只用 ANDROID_VR 游客请求，不带登录：App 存的登录是网页 Cookie 和自建
+  /// OAuth 客户端的令牌，都不是这个客户端的登录方式；能带 Cookie 的网页端
+  /// 播放接口不给 HLS 或要求刷新页面，网页里的 HLS 分段要来源验证令牌
+  /// （2026-12 匿名实测 403），App 生成不了。公开直播网页和 ANDROID_VR 给的
+  /// 清晰度相同；会员专享、需要确认年龄的直播照 YouTube 给的原因报错
+  Future<List<HlsVariant>> _getVariants(String videoId) async =>
+      (await _getStreams(videoId)).variants;
+
+  /// [_getVariants] 加上只按分段给的自适应格式（1080p 以上的几档在这里，见
+  /// [YouTubeAdaptiveFormat]），同一次 player 回答里的
+  Future<_YouTubeStreams> _getStreams(String videoId) async {
     var info = await _player(videoId, YouTubeClient.androidVr);
     var url = info.hlsManifestUrl;
     if (url.isEmpty) {
-      if (!info.isLive) {
+      CoreLog.w(
+        "YouTube 取流：$videoId 游客请求没有地址"
+        "（${info.status}：${info.reason}；$_loginState）",
+      );
+      // 要登录（会员专享、确认年龄）时回答里可能没有视频信息，照原因报错
+      if (!info.isLive && info.status != "LOGIN_REQUIRED") {
         throw CoreError("主播现在没在直播".t);
       }
       var reason = info.reason.isNotEmpty ? info.reason : info.status;
+      if (info.status == "LOGIN_REQUIRED" && _loggedIn) {
+        // 登录了也拿不到（会员专享等）：说明播放不用登录，免得以为登录失效了
+        throw CoreError(
+          "拿不到 YouTube 直播地址（{reason}）。YouTube 始终按游客播放，不受「播放时使用登录账号」影响"
+              .tf({"reason": reason}),
+        );
+      }
       throw CoreError("拿不到 YouTube 直播地址（{reason}）".tf({"reason": reason}));
     }
     String text;
@@ -561,13 +600,21 @@ class YouTubeSite
         header: {"User-Agent": YouTubeInnertube.kVrUserAgent},
       );
     }
-    var variants = parseHlsMaster(text, Uri.parse(url));
-    _lastVariants = (
-      videoId: videoId,
-      time: DateTime.now(),
-      variants: variants,
+    var streams = (
+      variants: parseHlsMaster(text, Uri.parse(url)),
+      adaptive: YouTubeAdaptiveFormat.parse(info.streamingData),
     );
-    return variants;
+    _lastVariants = (videoId: videoId, time: DateTime.now(), streams: streams);
+    return streams;
+  }
+
+  /// 日志用的登录状态：取流一律是游客，登录了也不带；关了“播放时使用登录账号”
+  /// 时写开关关闭
+  String get _loginState {
+    if (!_loggedIn) {
+      return "未登录";
+    }
+    return PlayLogin.enabled ? "已登录，播放不带登录" : "已登录，开关关闭";
   }
 
   String _videoIdOf(LiveRoomDetail detail) {
@@ -590,25 +637,68 @@ class YouTubeSite
     if (videoId.isEmpty) {
       return [];
     }
-    var variants = await _getVariants(videoId);
-    var qualities = <LivePlayQuality>[];
-    for (var i = 0; i < variants.length; i++) {
-      var v = variants[i];
-      qualities.add(
-        LivePlayQuality(
-          quality: v.audioOnly ? "仅音频" : v.name,
-          data: v.id,
-          sort: variants.length - i,
-        ),
-      );
+    var streams = await _getStreams(videoId);
+    return liveQualities(streams.variants, streams.adaptive);
+  }
+
+  /// 直播间的清晰度列表：HLS 的几档（[hlsQualities]），上面再加 YouTube 只按分段给的
+  /// 更高的几档（VP9 的 1440p、2160p，[youtubeAdaptiveTiers]）。这几档码率高、解码重，
+  /// 标成 [LivePlayQuality.heavy]
+  static List<LivePlayQuality> liveQualities(
+    List<HlsVariant> variants,
+    List<YouTubeAdaptiveFormat> adaptive,
+  ) {
+    var hls = hlsQualities(variants);
+    var top = 0;
+    for (var v in hls.variants) {
+      var height = v.audioOnly ? 0 : hlsLevel(v).height;
+      if (height > top) {
+        top = height;
+      }
     }
-    return qualities;
+    var tiers = top > 0
+        ? youtubeAdaptiveTiers(adaptive, above: top)
+        : const <YouTubeAdaptiveFormat>[];
+    return [
+      for (var i = 0; i < tiers.length; i++)
+        LivePlayQuality(
+          quality: tiers[i].name,
+          data: tiers[i].id,
+          sort: hls.qualities.length + tiers.length - i,
+          heavy: true,
+        ),
+      ...hls.qualities,
+    ];
+  }
+
+  /// 把主播放列表的码流排好序（[sortHlsVariants]），做成一一对应的清晰度列表。
+  /// YouTube 的列表不分源画和转码，名字按短边加帧率（[parseHlsMaster]）
+  static ({List<HlsVariant> variants, List<LivePlayQuality> qualities})
+  hlsQualities(List<HlsVariant> parsed) {
+    var variants = sortHlsVariants(parsed);
+    var qualities = <LivePlayQuality>[
+      for (var i = 0; i < variants.length; i++)
+        LivePlayQuality(
+          quality: variants[i].audioOnly ? "仅音频" : variants[i].name,
+          data: variants[i].id,
+          sort: variants.length - i,
+          audioOnly: variants[i].audioOnly,
+        ),
+    ];
+    return (variants: variants, qualities: qualities);
   }
 
   @override
   Future<LivePlayUrl> getPlayUrls({
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
+  }) => _playUrls(detail, quality);
+
+  /// [avPlayer]：给 iOS 系统画中画（AVPlayer）用，它播不了 VP9 的几档
+  Future<LivePlayUrl> _playUrls(
+    LiveRoomDetail detail,
+    LivePlayQuality quality, {
+    bool avPlayer = false,
   }) async {
     var videoId = _videoIdOf(detail);
     if (videoId.isEmpty) {
@@ -617,39 +707,106 @@ class YouTubeSite
     // 播放地址 6 小时内有效，并绑定请求时的 IP；
     // 刚选完清晰度时复用，其余情况（重连、切换清晰度）重新获取
     var cached = _lastVariants;
-    var variants =
+    var reuse =
         cached != null &&
-            cached.videoId == videoId &&
-            DateTime.now().difference(cached.time) < const Duration(seconds: 30)
-        ? cached.variants
-        : await _getVariants(videoId);
+        cached.videoId == videoId &&
+        DateTime.now().difference(cached.time) < const Duration(seconds: 30);
+    var fetchedAt = reuse ? cached.time : DateTime.now();
+    var streams = reuse ? cached.streams : await _getStreams(videoId);
     _lastVariants = null;
-    var matched = variants.where((e) => e.id == quality.data).toList();
-    var urls = (matched.isNotEmpty ? matched : variants.take(1))
-        .map((e) => e.url)
-        .toList();
-    var headers = {"user-agent": YouTubeInnertube.kVrUserAgent};
-    if (urls.isEmpty) {
-      return LivePlayUrl(urls: urls, headers: headers);
+    var list = hlsQualities(streams.variants);
+    // 1080p 以上的一档（VP9 分段）：交给 [YouTubeAdaptiveRelay]。这一档没有了、本机端口
+    // 开不了、或者是给系统画中画用的，照下面的 HLS 取最接近的一档并说明
+    var itag = youtubeAdaptiveItag(quality.data);
+    if (itag != null && !avPlayer) {
+      var play = await _adaptivePlayUrl(
+        videoId,
+        quality,
+        itag,
+        streams.adaptive,
+        fetchedAt,
+      );
+      if (play != null) {
+        return play;
+      }
     }
-    // 同一个地址约 30 秒后分片就全部 403：交给本机中转定期换新地址
-    var variantId = matched.isNotEmpty ? matched.first.id : variants.first.id;
+    var pick = pickHlsVariant(list.variants, list.qualities, quality);
+    // 播放器只带 User-Agent：分段在 googlevideo.com，网页登录的 Cookie 也不发到那里
+    var headers = {"user-agent": YouTubeInnertube.kVrUserAgent};
+    var off = _loggedIn && !PlayLogin.enabled;
+    CoreLog.i(
+      "YouTube 取流：$videoId 请求 ${quality.quality}，"
+      "给的是 ${pick?.variant.name ?? "无"}"
+      "（${off ? "开关关闭，按游客" : "游客"}，共 ${list.variants.length} 路"
+      "${_loggedIn && !off ? "；已登录，播放不带登录" : ""}）",
+    );
+    if (pick == null) {
+      return LivePlayUrl(urls: [], headers: headers);
+    }
+    var chosen = pick.variant;
+    // 用清晰度列表里的名字（仅音频的码流名是 audio_only），和换地址后的列表比较
+    var chosenQuality = list.qualities[list.variants.indexOf(chosen)];
+    // 已经告诉 App 的实际播放那一档（null 为所选那一档）
+    var reported = pick.servedQuality;
+    var firstNote = itag != null && avPlayer && pick.servedQuality != null
+        ? "画中画不支持 VP9 编码，已改用 H.264 编码的一档".t
+        : pick.servedNote;
+    var relay = "";
+    // 同一个地址约 30 秒后分片就全部 403：交给本机中转定期换新地址。
+    // 换地址时这一路没有了（主播改了分辨率），取最接近的一路；
+    // 实际播放的一档因此变了时经 [relayServed] 告诉 App
     try {
-      var relay = await YouTubeHlsRelay.instance.register(
-        key: "$videoId/$variantId",
+      relay = await YouTubeHlsRelay.instance.register(
+        key: "$videoId/${chosen.id}",
         userAgent: YouTubeInnertube.kVrUserAgent,
-        initial: urls.first,
+        initial: chosen.url,
         resolve: () async {
-          var fresh = await _getVariants(videoId);
-          var same = fresh.where((e) => e.id == variantId);
-          return (same.isNotEmpty ? same.first : fresh.first).url;
+          var fresh = hlsQualities(await _getVariants(videoId));
+          var next = pickHlsVariant(
+            fresh.variants,
+            fresh.qualities,
+            chosenQuality,
+          );
+          if (next == null) {
+            return "";
+          }
+          var name =
+              fresh.qualities[fresh.variants.indexOf(next.variant)].quality;
+          var served = name == quality.quality ? null : name;
+          if (served != reported && relay.isNotEmpty) {
+            reported = served;
+            CoreLog.i(
+              "YouTube 中转：$videoId 换地址后播放 $name（请求 ${quality.quality}）",
+            );
+            _relayServed.add(
+              YouTubeRelayServed(
+                url: relay,
+                asked: quality.quality,
+                servedQuality: served,
+                servedNote: served == null
+                    ? null
+                    : next.servedNote ?? firstNote,
+              ),
+            );
+          }
+          return next.variant.url;
         },
       );
-      return LivePlayUrl(urls: [relay], headers: headers);
+      return LivePlayUrl(
+        urls: [relay],
+        headers: headers,
+        servedQuality: pick.servedQuality,
+        servedNote: firstNote,
+      );
     } catch (e) {
       // 本机端口开不了时直接播（约 30 秒后会断流重连）
       CoreLog.error(e);
-      return LivePlayUrl(urls: urls, headers: headers);
+      return LivePlayUrl(
+        urls: [chosen.url],
+        headers: headers,
+        servedQuality: pick.servedQuality,
+        servedNote: firstNote,
+      );
     }
   }
 
@@ -660,7 +817,77 @@ class YouTubeSite
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
-    return hlsOnlyPlayUrl(await getPlayUrls(detail: detail, quality: quality));
+    return hlsOnlyPlayUrl(await _playUrls(detail, quality, avPlayer: true));
+  }
+
+  /// 1080p 以上的一档的播放地址：视频、音频两路由本机中转接成连续的流，合成一个地址
+  /// （[youtubeAdaptiveEdl]）。这一档已经没有了（按 itag 找，再按名字找）、没有可配的
+  /// 音频、本机端口开不了时返回 null
+  Future<LivePlayUrl?> _adaptivePlayUrl(
+    String videoId,
+    LivePlayQuality quality,
+    int itag,
+    List<YouTubeAdaptiveFormat> formats,
+    DateTime fetchedAt,
+  ) async {
+    YouTubeAdaptiveSource? sourceOf(List<YouTubeAdaptiveFormat> formats) {
+      var audio = youtubeAdaptiveAudio(formats);
+      var video =
+          formats.where((e) => e.itag == itag).firstOrNull ??
+          formats
+              .where((e) => e.isVideo && e.isVp9 && e.name == quality.quality)
+              .firstOrNull;
+      if (video == null || audio == null) {
+        return null;
+      }
+      return YouTubeAdaptiveSource(
+        videoUrl: video.url,
+        audioUrl: audio.url,
+        videoWebm: video.isWebm,
+        audioWebm: audio.isWebm,
+        targetDuration: video.targetDuration,
+      );
+    }
+
+    var initial = sourceOf(formats);
+    if (initial == null) {
+      return null;
+    }
+    try {
+      var relay = await YouTubeAdaptiveRelay.instance.register(
+        key: "$videoId/itag:$itag",
+        userAgent: YouTubeInnertube.kVrUserAgent,
+        initial: initial,
+        initialAt: fetchedAt,
+        // 换地址只要 player 的回答，不用再读 HLS 主播放列表。这一档确实没有了（回答
+        // 正常，别的格式还在）、直播结束了返回 null，中转结束这两路流，App 重新取地址。
+        // 说不准的回答（机器人验证、没有格式）抛错：中转留着旧地址，下次再问
+        resolve: () async {
+          var info = await _player(videoId, YouTubeClient.androidVr);
+          var fresh = YouTubeAdaptiveFormat.parse(info.streamingData);
+          var next = sourceOf(fresh);
+          if (next != null) {
+            return next;
+          }
+          var gone = info.status == "OK" && (fresh.isNotEmpty || !info.isLive);
+          if (gone || info.status == "LIVE_STREAM_OFFLINE") {
+            return null;
+          }
+          throw CoreError("YouTube player ${info.status}");
+        },
+      );
+      CoreLog.i(
+        "YouTube 取流：$videoId 请求 ${quality.quality}，给的是 ${quality.quality}"
+        "（游客，VP9 分段经本机中转）",
+      );
+      return LivePlayUrl(
+        urls: [youtubeAdaptiveEdl(relay.video, relay.audio)],
+        headers: {"user-agent": YouTubeInnertube.kVrUserAgent},
+      );
+    } catch (e) {
+      CoreLog.error(e);
+      return null;
+    }
   }
 
   /// 搜索联想：只要频道。suggestqueries 给的是视频搜索词，不用；
@@ -693,4 +920,33 @@ class YouTubeSite
     // 醒目留言随聊天推送，没有单独的列表接口
     return Future.value([]);
   }
+}
+
+/// 一场直播的各路码流：HLS 主播放列表里的几路，和只按分段给的自适应格式
+typedef _YouTubeStreams = ({
+  List<HlsVariant> variants,
+  List<YouTubeAdaptiveFormat> adaptive,
+});
+
+/// 本机中转换地址时实际播放的一档变了（[YouTubeSite.relayServed]）。
+///
+/// [url] 是 [YouTubeSite.getPlayUrls] 给播放器的本机地址，[asked] 是当时请求的
+/// 那一档的名字。App 正在播这个地址、选的还是这一档时，照
+/// [LivePlayUrl.servedQuality]、[LivePlayUrl.servedNote] 更新显示的清晰度
+class YouTubeRelayServed {
+  final String url;
+  final String asked;
+
+  /// 实际播放那一档的名字；又放回所选那一档时为 null
+  final String? servedQuality;
+
+  /// 原因，[servedQuality] 为 null 时也为 null
+  final String? servedNote;
+
+  const YouTubeRelayServed({
+    required this.url,
+    required this.asked,
+    this.servedQuality,
+    this.servedNote,
+  });
 }

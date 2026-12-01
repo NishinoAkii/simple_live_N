@@ -612,6 +612,9 @@ const String kLiveSourcePrelude = r'''
         followRedirects: opts.followRedirects !== false,
         bytes: responseType === "bytes",
       };
+      // play：取清晰度、播放地址的请求，App.playLogin 为 false 时按游客发；guest：总按游客发
+      if (opts.play === true) req.play = true;
+      if (opts.guest === true) req.guest = true;
       const body = opts.body;
       if (body !== undefined && body !== null) {
         if (typeof body === "string") {
@@ -740,16 +743,27 @@ const String kLiveSourcePrelude = r'''
   // App、工具
   // ------------------------------------------------------------------
   // features：接口 v1 之后加的可选功能（"emotes"、"login"、"hlsFix"、"history"、
-  // "hlsRewrite"、"settings"、"hash"、"overrides"），脚本用它判断 App 支不支持
-  let app = Object.freeze({ version: "", platform: "", apiVersion: 1, features: Object.freeze([]) });
+  // "hlsRewrite"、"settings"、"hash"、"overrides"、"audioOnly"、"servedQuality"、"playLogin"），
+  // 脚本用它判断 App 支不支持
+  // playLogin：设置里的“播放时使用登录账号”，宿主在每次调用前同步；脚本只能读
+  let playLoginOn = true;
+  handlers.playLogin = function (c) { playLoginOn = c.on !== false; };
+  // accountLoggedIn：useAccount 修正拿到了内置平台的帐号（App 里登录着）；只有真假，没有帐号内容
+  let accountOn = false;
+  handlers.account = function (c) { accountOn = c.on === true; };
+  function makeApp(version, platform, apiVersion, features) {
+    return Object.freeze({
+      version: version, platform: platform, apiVersion: apiVersion, features: Object.freeze(features),
+      get playLogin() { return playLoginOn; },
+      get accountLoggedIn() { return accountOn; },
+    });
+  }
+  let app = makeApp("", "", 1, []);
   Object.defineProperty(G, "App", { get() { return app; }, configurable: false });
 
   handlers.setup = function (c) {
     const features = Array.isArray(c.features) ? c.features.map(String) : [];
-    app = Object.freeze({
-      version: String(c.version || ""), platform: String(c.platform || ""), apiVersion: c.apiVersion | 0,
-      features: Object.freeze(features),
-    });
+    app = makeApp(String(c.version || ""), String(c.platform || ""), c.apiVersion | 0, features);
     if (Array.isArray(c.seed) && c.seed.length === 4) {
       s0 = c.seed[0] | 0; s1 = c.seed[1] | 0; s2 = c.seed[2] | 0; s3 = c.seed[3] | 0;
       if ((s0 | s1 | s2 | s3) === 0) s3 = 1;

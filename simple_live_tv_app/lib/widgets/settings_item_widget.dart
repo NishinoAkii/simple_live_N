@@ -10,6 +10,9 @@ class SettingsItemWidget extends StatelessWidget {
   final Map<dynamic, String> items;
   final dynamic value;
   final String title;
+
+  /// 标题下的说明（可选）
+  final String? subtitle;
   final bool autofocus;
   final Function(dynamic) onChanged;
   const SettingsItemWidget({
@@ -18,6 +21,7 @@ class SettingsItemWidget extends StatelessWidget {
     required this.value,
     required this.title,
     required this.onChanged,
+    this.subtitle,
     this.autofocus = false,
     super.key,
   });
@@ -56,13 +60,35 @@ class SettingsItemWidget extends StatelessWidget {
           padding: AppStyle.edgeInsetsA24,
           child: Row(
             children: [
-              Text(
-                title,
-                style: foucsNode.isFoucsed.value
-                    ? AppStyle.textStyleBlack
-                    : AppStyle.textStyleWhite,
-              ),
-              const Spacer(),
+              if (subtitle == null) ...[
+                Text(
+                  title,
+                  style: foucsNode.isFoucsed.value
+                      ? AppStyle.textStyleBlack
+                      : AppStyle.textStyleWhite,
+                ),
+                const Spacer(),
+              ] else
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: foucsNode.isFoucsed.value
+                            ? AppStyle.textStyleBlack
+                            : AppStyle.textStyleWhite,
+                      ),
+                      Text(
+                        subtitle!,
+                        style: (foucsNode.isFoucsed.value
+                                ? AppStyle.textStyleBlack
+                                : AppStyle.textStyleWhite)
+                            .copyWith(fontSize: 24.w),
+                      ),
+                    ],
+                  ),
+                ),
               if (foucsNode.isFoucsed.value && items.isNotEmpty)
                 Icon(
                   Icons.chevron_left,

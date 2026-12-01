@@ -6,6 +6,8 @@ import 'package:get/get.dart';
 import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
+import 'package:simple_live_app/i18n/i18n.dart';
+import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/routes/app_navigation.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
@@ -138,7 +140,7 @@ class ParseController extends GetxController {
             .map(
               (e) => ListTile(
                 title: Text(
-                  e.quality.t,
+                  qualityName(e.quality),
                   textAlign: TextAlign.center,
                 ),
                 onTap: () {
@@ -155,8 +157,21 @@ class ParseController extends GetxController {
       var playUrl =
           await site.liveSite.getPlayUrls(detail: detail, quality: result);
       SmartDialog.dismiss(status: SmartStatus.loading);
+      // 平台给的不是选的那一档、直链是本机中转的地址：在标题下面说明
+      var notes = linkNotes(playUrl, result.quality);
       await Get.dialog(SimpleDialog(
-        title: Text("选择线路".t),
+        title: notes.isEmpty
+            ? Text("选择线路".t)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("选择线路".t),
+                  for (var note in notes) ...[
+                    const SizedBox(height: 4),
+                    Text(note, style: Get.textTheme.bodySmall),
+                  ],
+                ],
+              ),
         children: playUrl.urls
             .map(
               (e) => ListTile(
@@ -182,6 +197,17 @@ class ParseController extends GetxController {
     } finally {
       SmartDialog.dismiss(status: SmartStatus.loading);
     }
+  }
+
+  /// 直链下面要说明的话：平台给的不是选的那一档；直链是本机中转的地址
+  /// （YouTube 等，换个地方播不了）
+  static List<String> linkNotes(LivePlayUrl playUrl, String asked) {
+    var served = LiveRoomController.servedLinkText(playUrl, asked);
+    return [
+      if (served != null) served,
+      if (playUrl.urls.any((e) => e.contains("http://127.0.0.1:")))
+        "直链是本机中转地址，仅在本 App 运行时可用".t,
+    ];
   }
 
   /// 解析直播间链接，返回 [房间号, 平台]，认不出时返回空列表；

@@ -15,6 +15,7 @@ import 'package:simple_live_app/services/app_update/update_settings.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
+import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/kick_account_service.dart';
 import 'package:simple_live_app/services/device_secrets.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
@@ -60,12 +61,13 @@ class SyncCompat {
   static bool isScriptFollowId(String id) =>
       id.startsWith(Constant.kScriptSitePrefix);
 
-  /// 新平台账号（斗鱼、Twitch、Kick、YouTube），不发给官方版。
+  /// 新平台账号（斗鱼、虎牙、Twitch、Kick、YouTube），不发给官方版。
   /// YouTube 的 OAuth 客户端密钥和令牌与其它账号一样，只在勾选同步账号时恢复
   static const Set<String> extSettingKeys = {
     LocalStorageService.kDouyuCookie,
     LocalStorageService.kDouyuLtp0,
     LocalStorageService.kDouyuPassportDid,
+    LocalStorageService.kHuyaCookie,
     LocalStorageService.kTwitchToken,
     LocalStorageService.kTwitchLogin,
     LocalStorageService.kTwitchDisplayName,
@@ -88,6 +90,8 @@ class SyncCompat {
     LocalStorageService.kLiveCatchUp,
     LocalStorageService.kLiveCatchUpMaxRate,
     LocalStorageService.kLiveCatchUpTarget,
+    // 播放时使用登录账号（取清晰度、播放地址带不带登录）
+    LocalStorageService.kPlayWithLogin,
     LocalStorageService.kSuperChatDisplayMode,
     // 聊天栏头像
     LocalStorageService.kChatShowFace,
@@ -467,6 +471,8 @@ class SyncCompat {
     KickAccountService.instance.reload();
     YouTubeAccountService.instance.reload();
     DouyuAccountService.instance.reload();
+    // 测试里可能没注册
+    HuyaAccountService.maybeInstance?.reload();
   }
 
   /// 本设备的 WebDAV 连接与同步时间：各设备可能不同（如本机用 localhost），

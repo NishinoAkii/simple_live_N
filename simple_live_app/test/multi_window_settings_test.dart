@@ -74,11 +74,17 @@ class _FakeSite extends LiveSite {
     return [for (var n in qualities) LivePlayQuality(quality: n, data: n)];
   }
 
+  /// 请求这一档时平台实际给的那一档
+  final served = <String, String>{};
+
   @override
   Future<LivePlayUrl> getPlayUrls(
           {required LiveRoomDetail detail,
           required LivePlayQuality quality}) async =>
-      LivePlayUrl(urls: ["https://a/${quality.quality}.flv"]);
+      LivePlayUrl(
+        urls: ["https://a/${quality.quality}.flv"],
+        servedQuality: served[quality.quality],
+      );
 }
 
 /// 读直播间信息要等测试放行的平台（像抖音那样，读到的房间号可能和进的不一样）
@@ -480,10 +486,12 @@ void main() {
       expect(page.currentQualityInfo.value, "高清");
       expect(reported()!.quality, "高清");
 
-      // 换到乙：马上报的从现在的音量这些算起，不带甲的清晰度（currentQualityInfo 这时还是甲的）
+      // 换到乙：马上报的从现在的音量这些算起，不带甲的清晰度（甲的清晰度、线路这时已经清掉）
       page.switchTo(b, "2");
       expect(MultiWindow.mainRoom!.key, "tb|2");
-      expect(page.currentQualityInfo.value, "高清");
+      expect(page.currentQualityInfo.value, "");
+      expect(page.qualites, isEmpty);
+      expect(page.playUrls, isEmpty);
       expect(reported(),
           const WindowSettings(volume: 100, muted: false, danmaku: false));
       // 乙的清晰度读到之前点了静音：报的也不带
@@ -514,6 +522,33 @@ void main() {
       expect(page.qualites.map((e) => e.quality), ["蓝光", "高清"]);
       expect(reported()!.quality, "高清");
       expect(MultiWindow.mainRoom!.key, "tb|2");
+    });
+
+    test("平台给的不是选的那一档：显示实际的那一档，多开记的还是选的那一档", () async {
+      Get.put<AppSettingsController>(_TestSettings());
+      PlayPrefs.instance = PlayPrefs.forTest();
+      MultiWindow.debugSupported = true;
+      var fake = _FakeSite(["原画", "蓝光", "高清"]);
+      var page = _Room(Site(id: "ta", liveSite: fake, logo: "", name: "甲"));
+      page.toast = (_) {};
+      addTearDown(() {
+        MultiWindow.leaveRoom(page);
+        MultiWindow.debugSupported = null;
+        PlayPrefs.instance = null;
+      });
+      WindowSettings? reported() => MultiWindow.mainLayoutNow().settings;
+      page.initMultiWindowForTest();
+      await page.loadQualities();
+      expect(reported()!.quality, "蓝光");
+      // 选原画，平台给的是蓝光：显示的名字没变，报的换成选的那一档
+      fake.served["原画"] = "蓝光";
+      await page.openQuality(0, manual: true);
+      expect(page.currentQualityInfo.value, "蓝光");
+      expect(reported()!.quality, "原画");
+      // 再选蓝光：显示的名字还是没变，报的跟着换
+      await page.openQuality(1, manual: true);
+      expect(page.currentQualityInfo.value, "蓝光");
+      expect(reported()!.quality, "蓝光");
     });
 
     test("读到清晰度以后、选档位时换了直播间：选的是原来那个的，不用，不算新直播间的", () async {
@@ -791,7 +826,7 @@ void main() {
       page.qualites.value = [LivePlayQuality(quality: "原画", data: "x")];
       page.currentQuality = 0;
       fake.urlGate = Completer();
-      page.getPlayUrl();
+      unawaited(page.openQuality(0));
       await tester.pump();
       page.resetRoom(site, "2");
       await tester.pump();

@@ -11,7 +11,7 @@
 简简单单的看直播
 </p>
 
-simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)（作者 [xiaoyaocz](https://github.com/xiaoyaocz)）的修改版，以上游 1.11.7 版本为基础，依照 GPL-3.0 协议发布。在上游功能的基础上，我们实现了更多功能。
+simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)（作者 [xiaoyaocz](https://github.com/xiaoyaocz)）的修改版，以上游 1.11.7 版本为基础，依照 GPL-3.0 协议发布。在上游功能的基础上，本项目新增了以下功能。
 
 ![浅色模式](/assets/screenshot_light.jpg)
 
@@ -19,18 +19,19 @@ simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)�
 
 ## 主要新功能
 
-- [直播源订阅](https://github.com/NishinoAkii/simple_live_N-sources)：一个脚本接入一个平台，脚本更新后无需重装 App。
-- 追帧加速：画面落后时略微加速，追回到接近实时。
+- [直播源订阅](https://github.com/NishinoAkii/simple_live_N-sources)：每个平台由一个脚本接入，脚本更新后无需重新安装 App；“全部更新”可一次检查并更新所有订阅中的直播源。
+- 清晰度与登录：可选择获取清晰度和播放地址时是否使用登录账号，登录后可观看需要登录的清晰度；平台实际提供的清晰度与所选不同时，聊天区会显示提示。YouTube 直播支持 1440p 和 4K。
+- 追帧加速：画面落后时适当提高播放速度，使画面接近实时。
 - 多设备同步：关注、观看记录、设置和直播源订阅通过 WebDAV 或局域网同步，不同时区的设备之间按本机时区换算时间。
-- 小窗播放显示弹幕：Android 和 iOS 的画中画小窗中也能显示弹幕，弹幕样式可以单独设置。
+- 画中画弹幕：Android 和 iOS 的画中画小窗中也可显示弹幕，弹幕样式可单独设置。
 - Windows 多窗口：最多同时打开 6 个直播间，视频由 Direct3D 11 直接渲染，CPU 占用更低。
 - 多语言界面：内置简体中文、繁体中文和英文，日语、西班牙语等[翻译](https://github.com/NishinoAkii/simple_live_N-sources)可在 App 内下载。
 
-另有 Twitch、Kick、YouTube 等新平台，完整内容见 [Releases](https://github.com/NishinoAkii/simple_live_N/releases)。
+此外新增了 Twitch、Kick、YouTube 等平台和 Linux 版本，各版本的更新内容见 [Releases](https://github.com/NishinoAkii/simple_live_N/releases)。
 
 ![首页](/assets/screenshot_n_home.jpg)
 
-## 支持直播平台：
+## 支持的直播平台
 
 - 虎牙直播
 
@@ -44,7 +45,7 @@ simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)�
 
 - 其他平台可通过直播源订阅接入
 
-## APP支持平台
+## 支持的系统
 
 - [x] Android
 - [x] iOS
@@ -55,10 +56,10 @@ simple_live_N 是 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live)�
 
 ## 项目结构
 
-- `simple_live_core` 项目核心库，实现获取各个网站的信息及弹幕。
-- `simple_live_console` 基于simple_live_core的控制台程序。
-- `simple_live_app` 基于核心库实现的Flutter APP客户端。
-- `simple_live_tv_app` 基于核心库实现的Flutter Android TV客户端。
+- `simple_live_core`：项目核心库，负责获取各平台的直播信息和弹幕。
+- `simple_live_console`：基于 simple_live_core 的控制台程序。
+- `simple_live_app`：基于核心库实现的 Flutter App 客户端。
+- `simple_live_tv_app`：基于核心库实现的 Flutter Android TV 客户端。
 
 ## 环境
 
@@ -77,9 +78,9 @@ Flutter: `3.50.0`
 
 ## 参考及引用
 
-本项目以 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) 为基础，并参考了以下项目。如果觉得有帮助，欢迎为它们点个 Star。
+本项目以 [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) 为基础，并参考了以下项目。如果这些项目对您有帮助，欢迎为其添加 Star。
 
-[AllLive](https://github.com/xiaoyaocz/AllLive) `上游项目的C#版，有兴趣可以看看`
+[AllLive](https://github.com/xiaoyaocz/AllLive) `上游项目的 C# 版本`
 
 [dart_tars_protocol](https://github.com/xiaoyaocz/dart_tars_protocol.git)
 

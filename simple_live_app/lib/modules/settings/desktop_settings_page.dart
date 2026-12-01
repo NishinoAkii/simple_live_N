@@ -366,7 +366,8 @@ class MultiWindowSettingsSection extends StatelessWidget {
             return Column(
               children: [
                 SettingsMenu<StartupRestore>(
-                  title: "启动时恢复上次的多开窗口".t,
+                  title: "启动时打开上次的直播间".t,
+                  subtitle: "上次退出时开着的直播间和多开窗口。选“不打开”时不再提示".t,
                   value: setting,
                   valueMap: {
                     StartupRestore.ask: "询问".t,

@@ -34,6 +34,14 @@ const List<String> kLiveSourceOverridableFunctions = [
   "danmaku",
 ];
 
+/// 取清晰度、播放地址的函数（设置“播放时使用登录账号”管的那些）。
+/// 只替换这几个的修正，后台在开关关着时把它的请求都按游客发
+const Set<String> kLiveSourcePlayFunctions = {
+  "qualities",
+  "playUrls",
+  "avPlayerUrls",
+};
+
 /// 替换的函数给用户看的名字
 String liveSourceOverrideFunctionLabel(String fn) {
   switch (fn) {

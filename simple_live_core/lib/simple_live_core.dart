@@ -56,6 +56,9 @@ export 'src/youtube_auth.dart';
 export 'src/common/kick_http.dart';
 export 'src/common/douyu_login.dart';
 export 'src/common/core_log.dart';
+export 'src/common/play_login.dart';
+export 'src/common/bili_cookie.dart';
+export 'src/common/huya_cookie.dart';
 export 'src/common/hls_fix_relay.dart' show HlsFixRelay, rewriteHlsPlaylist;
 export 'src/common/hls_segment_relay.dart' show HlsSegmentRelay;
 export 'src/model/live_message.dart';
@@ -71,6 +74,7 @@ export 'src/danmaku/twitch_danmaku.dart';
 export 'src/danmaku/kick_danmaku.dart';
 export 'src/danmaku/youtube_danmaku.dart';
 export 'src/common/youtube_innertube.dart' show YouTubeNetworkException;
+export 'src/common/youtube_adaptive_relay.dart' show YouTubeAdaptiveRelay;
 
 export 'src/model/live_category_result.dart';
 export 'src/model/live_category.dart';

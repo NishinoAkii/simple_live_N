@@ -24,6 +24,7 @@ import 'package:simple_live_app/app/exit_guard.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/modules/live_room/catch_up_policy.dart';
@@ -39,6 +40,7 @@ import 'package:simple_live_app/modules/live_room/room_notice.dart';
 import 'package:simple_live_app/modules/live_room/player/danmaku_pacer.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/picture_guard.dart';
+import 'package:simple_live_app/modules/live_room/player/progress_watch.dart';
 import 'package:simple_live_app/modules/live_room/player/stream_tuning.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
 import 'package:simple_live_app/routes/route_path.dart';
@@ -201,22 +203,45 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// 清晰度数据
   RxList<LivePlayQuality> qualites = RxList<LivePlayQuality>();
 
-  /// 当前清晰度
+  /// 当前清晰度：选的那一档在 [qualites] 里的位置
   var currentQuality = -1;
+
+  /// 显示的清晰度名字。平台给的不是选的那一档时，显示实际给的那一档（见 [servedQuality]）
   var currentQualityInfo = "".obs;
+
+  /// 正在播的不是选的那一档时，它在 [qualites] 里的位置（平台给了别的一档；刷新后新选的
+  /// 一档还没取到地址、原来的还在播）。播的就是选的、或者不在列表里时为 -1
+  var servedQuality = -1;
+
+  /// 正在播的那一档在 [qualites] 里的位置
+  int get playingQuality => servedQuality >= 0 ? servedQuality : currentQuality;
+
+  /// 最近一次取到的地址，平台说给的不是选的那一档（[LivePlayUrl.servedQuality]）
+  bool _pickNotServed = false;
+
+  /// 控制栏上清晰度按钮的文字：还没有在播的时候显示“清晰度”
+  String get qualityLabel {
+    var name = currentQualityInfo.value;
+    return name.isEmpty ? "清晰度".t : qualityName(name);
+  }
+
+  /// 选的那一档的名字。多开窗口、重连记的是它，不是平台实际给的那一档
+  String _pickedQuality = "";
 
   /// [currentQualityInfo] 是哪个直播间的（平台|房间号）。换直播间时清掉，读到新直播间的清晰度时设上
   String? _qualityRoom;
 
-  /// 现在的清晰度换成 [name]（这个直播间读到清晰度以后选的、重连或继续时按名字找到的）。
-  /// 多开：从这时起报的设置才带清晰度。名字和原来那个直播间的一样时 [currentQualityInfo]
-  /// 不变，这里报一次
-  void setQualityInfo(String name) {
+  /// 现在的清晰度换成 [name]（这个直播间读到清晰度以后选的、重连或继续时按名字找到的）；
+  /// [served] 是平台实际给的那一档的名字（给的就是选的时为 null），显示它。
+  /// 多开：从这时起报的设置才带清晰度，报的是选的那一档。显示的名字没变时
+  /// （换了直播间同名、显示的是平台给的那一档）这里报一次
+  void setQualityInfo(String name, {String? served}) {
     var key = "${site.id}|$roomId";
-    var first = _qualityRoom != key;
+    var changed = _qualityRoom != key || _pickedQuality != name;
     _qualityRoom = key;
-    currentQualityInfo.value = name;
-    if (first && _windowSettingsWorker != null) {
+    _pickedQuality = name;
+    currentQualityInfo.value = served ?? name;
+    if (changed && _windowSettingsWorker != null) {
       _noteWindowSettings();
     }
   }
@@ -341,6 +366,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     initPlaybackWatchdog();
     initLivePause();
+    initRelayServed();
     initListenMode();
     initSuperChatTimer();
     initCatchUp();
@@ -465,8 +491,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         _preferredQuality = quality;
       } else if (index != currentQuality) {
         // 页面已经开着：换过去（不记成手动选的）
-        currentQuality = index;
-        getPlayUrl();
+        unawaited(openQuality(index));
       }
     }
     if (settings.audioDevice != null &&
@@ -501,7 +526,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void _noteWindowSettings({
     Duration delay = const Duration(milliseconds: 500),
   }) {
-    var quality = currentQualityInfo.value;
+    var quality = _pickedQuality;
     var ready = _qualityRoom == "${site.id}|$roomId" && quality.isNotEmpty;
     MultiWindow.noteSettings(
       this,
@@ -577,10 +602,39 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     if (!(site.script?.hasAvPlayer ?? true)) {
       return null;
     }
-    return site.liveSite.getAvPlayerUrls(
+    var quality = qualites[currentQuality];
+    var generation = _roomGeneration;
+    var playUrl = await site.liveSite.getAvPlayerUrls(
       detail: room,
-      quality: qualites[currentQuality],
+      quality: quality,
     );
+    if (playUrl != null && !isClosed && generation == _roomGeneration) {
+      notePipServed(playUrl, quality);
+    }
+    return playUrl;
+  }
+
+  String? _pipServedNotice;
+
+  /// 系统画中画放的不是选的那一档（平台的 HLS 没有这一档、编码放不了）：在聊天区说明。
+  /// 同一个直播间、同样的两档只说一次。画中画结束后 mpv 放的还是选的那一档，
+  /// 清晰度的显示不改
+  @visibleForTesting
+  void notePipServed(LivePlayUrl playUrl, LivePlayQuality asked) {
+    var served = playUrl.servedQuality?.trim() ?? "";
+    if (served.isEmpty || served == asked.quality) {
+      return;
+    }
+    var notice = "${site.id}|$roomId|${asked.quality}|$served";
+    if (notice == _pipServedNotice) {
+      return;
+    }
+    _pipServedNotice = notice;
+    var note = (playUrl.servedNote?.trim() ?? "").t;
+    addSysMsg(note.isEmpty
+        ? "画中画播放的是「{served}」".tf({"served": qualityName(served)})
+        : "画中画播放的是「{served}」：{note}"
+            .tf({"served": qualityName(served), "note": note}));
   }
 
   /// iOS 系统播放器小窗结束：mpv 暂停期间直播已经往前走了，
@@ -595,16 +649,21 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
     resetPlaybackRecovery();
     try {
+      var quality = qualites[currentQuality];
+      var request = _playRequest;
       var playUrl = await site.liveSite.getPlayUrls(
         detail: detail.value!,
-        quality: qualites[currentQuality],
+        quality: quality,
       );
       if (isClosed) {
         return;
       }
+      // 等的时候用户换了清晰度：那边会打开新的，这次的地址不用
+      if (request != _playRequest) {
+        return;
+      }
       if (playUrl.urls.isNotEmpty) {
-        playUrls.value = playUrl.urls;
-        playHeaders = playUrl.headers;
+        applyPlayUrl(playUrl, quality);
       }
     } catch (e) {
       Log.logPrint(e);
@@ -1289,9 +1348,16 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void getPlayQualites() async {
     qualites.clear();
     currentQuality = -1;
-    // 读的时候换了直播间（关注列表里点了别的）、关了页面：读到的是原来那个的，不用
+    servedQuality = -1;
+    _pickNotServed = false;
+    _pendingAuto = null;
+    // 读的时候换了直播间（关注列表里点了别的）、刷新了、关了页面：读到的是原来那次的，不用
     var key = "${site.id}|$roomId";
-    bool stale() => isClosed || key != "${site.id}|$roomId";
+    var generation = _roomGeneration;
+    bool stale() =>
+        isClosed ||
+        generation != _roomGeneration ||
+        key != "${site.id}|$roomId";
 
     try {
       var playQualites =
@@ -1301,7 +1367,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       }
 
       if (playQualites.isEmpty) {
-        SmartDialog.showToast("获取不到清晰度".t);
+        toast("获取不到清晰度".t);
         return;
       }
       var qualityLevel = await getQualityLevel();
@@ -1309,35 +1375,37 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         return;
       }
       qualites.value = playQualites;
-      if (qualityLevel == 2) {
-        //最高
-        currentQuality = 0;
-      } else if (qualityLevel == 0) {
-        //最低
-        currentQuality = playQualites.length - 1;
-      } else {
-        //中间值
-        int middle = (playQualites.length / 2).floor();
-        currentQuality = middle;
-      }
+      // 最高、中等、最低：只在有画面的几档里选
+      var index = PlayPrefs.pickByLevel(playQualites, qualityLevel);
       // 选了“记住上次”时用这个平台上次手动选的
-      currentQuality = PlayPrefs.instance.pickQuality(
-          site.id, playQualites, currentQuality,
+      index = PlayPrefs.instance.pickQuality(
+          site.id, playQualites, index,
           cellular: qualityOnCellular);
       // 多开窗口打开上次的：用那个窗口里选的清晰度
       var preferred = _preferredQuality;
       _preferredQuality = null;
       if (preferred != null) {
-        var index = playQualites.indexWhere((e) => e.quality == preferred);
-        if (index >= 0) {
-          currentQuality = index;
+        var found = playQualites.indexWhere((e) => e.quality == preferred);
+        if (found >= 0) {
+          index = found;
         }
       }
-
-      getPlayUrl();
+      // 先标上要的是哪一档（地址没取到时，断流重连照它来），地址取到以后显示它的名字。
+      // 刷新时原来的还在播：地址取到以前，列表里正在播的还是原来那一档
+      currentQuality = index;
+      var playing = _qualityRoom == key && playUrls.isNotEmpty
+          ? currentQualityInfo.value
+          : "";
+      var at = playing.isEmpty
+          ? -1
+          : playQualites.indexWhere((e) => e.quality == playing);
+      servedQuality = at == index ? -1 : at;
+      await openQuality(index);
     } catch (e) {
       Log.logPrint(e);
-      SmartDialog.showToast("获取不到清晰度".t);
+      if (!stale()) {
+        toast(failText("获取不到清晰度".t, e));
+      }
     }
   }
 
@@ -1360,29 +1428,207 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     return qualityLevel;
   }
 
-  void getPlayUrl() async {
+  /// 提示一句（测试里换掉）
+  @visibleForTesting
+  void Function(String text) toast = SmartDialog.showToast;
+
+  /// 出错时的提示：平台、直播源给了原因就带上。
+  /// 状态码的错误用 [CoreError.toString] 的短句（它的 message 是一大段英文）
+  static String failText(String what, Object error) {
+    var reason = error is CoreError ? error.toString().trim() : "";
+    return reason.isEmpty
+        ? what
+        : "{what}：{reason}".tf({"what": what, "reason": reason});
+  }
+
+  /// 按清晰度取播放地址的次数：换清晰度时加一，取回来时已经不是最新的一次就不用
+  /// （连着换了几次）；地址要用上的时候再加一。继续播放、画中画结束后重开只看它，不加：
+  /// 中间换了清晰度（开始换、换成了），它们那次作废。断流重连不看它：换清晰度没换成时
+  /// 重连照旧进行，换成了由 [initPlaylist] 让它作废
+  int _playRequest = 0;
+  int get playRequest => _playRequest;
+
+  /// 自动选的那一档（刚进直播间、打开上次的窗口时取的）的名字，它的地址还没回来；
+  /// 没有时为 null。手动选的不记在这里
+  String? _pendingAuto;
+
+  /// 取第 [index] 档的播放地址并打开，成功返回 true。[manual] 是用户自己点的。
+  ///
+  /// 地址取到以后清晰度的名字、线路才换过去：没取到（出错、没有地址）时原来的照旧播，
+  /// 名字不变，提示一句。连着换时只有最后一次生效。
+  /// 没取到、这时又没有在播的（刚进直播间自动取的那一档还没回来就换了别的）：回头取自动选的
+  /// 那一档；等的时候清晰度列表换过、已经没有这一档了，取到的不用
+  Future<bool> openQuality(int index, {bool manual = false}) async {
+    var room = detail.value;
+    if (room == null || index < 0 || index >= qualites.length) {
+      return false;
+    }
+    var request = ++_playRequest;
     var generation = _roomGeneration;
-    playUrls.clear();
-    setQualityInfo(qualites[currentQuality].quality);
-    currentLineInfo.value = "";
-    currentLineIndex = -1;
-    var playUrl = await site.liveSite
-        .getPlayUrls(detail: detail.value!, quality: qualites[currentQuality]);
-    // 读地址的时候换了直播间（或刷新了）：这是原来那次的地址，不播
-    if (isClosed || generation != _roomGeneration) {
-      return;
+    var key = "${site.id}|$roomId";
+    bool stale() =>
+        isClosed ||
+        request != _playRequest ||
+        generation != _roomGeneration ||
+        key != "${site.id}|$roomId";
+    var quality = qualites[index];
+    // 原来有在播的：这次没取到时接着播原来的；原来的已经断了就交给断流重连
+    var hadStream = playUrls.isNotEmpty;
+    // 被这次顶掉的、自动选的那一档。手动选的不记：连着点两档，前一档是用户自己放弃的
+    var fallback = _pendingAuto;
+    if (!manual) {
+      _pendingAuto = quality.quality;
+    }
+    void failed(String text) {
+      _pendingAuto = null;
+      toast(text);
+      if (playUrls.isEmpty) {
+        // 到这时还没有在播的（等的时候点了继续播放、已经播起来的不算）：回头取自动选的
+        // 那一档，不留一个黑着的播放器。清晰度列表可能换过，按名字找
+        var at = fallback == null || fallback == quality.quality
+            ? -1
+            : qualites.indexWhere((e) => e.quality == fallback);
+        if (at >= 0) {
+          unawaited(openQuality(at));
+        }
+      } else if (hadStream &&
+          liveStatus.value &&
+          !player.state.playing &&
+          !livePause.resuming) {
+        // 原来的已经断了：交给断流重连。正在“继续播放”时播放器也没在播，那是它还在读地址，
+        // 读不到它自己会去重连，这里不另起一次
+        recoverPlayback("播放出错".t);
+      }
+    }
+
+    LivePlayUrl playUrl;
+    try {
+      playUrl = await site.liveSite.getPlayUrls(detail: room, quality: quality);
+    } catch (e) {
+      Log.logPrint(e);
+      if (!stale()) {
+        failed(failText("获取不到播放地址".t, e));
+      }
+      return false;
+    }
+    if (stale()) {
+      return false;
     }
     if (playUrl.urls.isEmpty) {
-      SmartDialog.showToast("获取不到播放地址".t);
-      return;
+      failed("获取不到播放地址".t);
+      return false;
     }
-    playUrls.value = playUrl.urls;
-    playHeaders = playUrl.headers;
+    _pendingAuto = null;
+    // 等的时候重连读过新的清晰度列表：按名字再找一次这一档
+    var at = index < qualites.length && qualites[index].quality == quality.quality
+        ? index
+        : qualites.indexWhere((e) => e.quality == quality.quality);
+    if (at < 0) {
+      // 新的列表里已经没有这一档（重连、刷新读到的）：这次取到的不用，
+      // 换列表的那一边打开的和列表对得上
+      if (manual) {
+        toast("清晰度列表已更新，请重新选择".t);
+      }
+      return false;
+    }
+    // 这次的地址要用了：开始取以后才开始的继续播放、画中画重开作废（它们拿的是原来那一档）
+    _playRequest++;
+    currentQuality = at;
+    applyPlayUrl(playUrl, quality, manual: manual);
     currentLineIndex = 0;
     currentLineInfo.value = "线路{p}".tf({"p": currentLineIndex + 1});
     //重置错误次数
     mediaErrorRetryCount = 0;
     initPlaylist();
+    return true;
+  }
+
+  /// 用上取到的播放地址：线路、请求头、清晰度的名字。[asked] 是请求的那一档。
+  ///
+  /// 平台给的不是请求的那一档时（[LivePlayUrl.servedQuality]：没登录、没有权限、这一档没有了），
+  /// 清晰度显示实际给的那一档，列表里标的也是它，并说明一次；选的还是原来那一档
+  /// （重连、记住上次都照它来）
+  void applyPlayUrl(
+    LivePlayUrl playUrl,
+    LivePlayQuality asked, {
+    bool manual = false,
+  }) {
+    playUrls.value = playUrl.urls;
+    playHeaders = playUrl.headers;
+    showServed(
+      asked,
+      playUrl.servedQuality,
+      playUrl.servedNote,
+      manual: manual,
+    );
+  }
+
+  /// 显示正在播的是哪一档：[served] 是平台实际给的那一档的名字（给的就是 [asked] 时为
+  /// null），[servedNote] 是原因。地址、线路不动
+  @visibleForTesting
+  void showServed(
+    LivePlayQuality asked,
+    String? served,
+    String? servedNote, {
+    bool manual = false,
+  }) {
+    if (served != null && (served.isEmpty || served == asked.quality)) {
+      served = null;
+    }
+    servedQuality =
+        served == null ? -1 : qualites.indexWhere((e) => e.quality == served);
+    _pickNotServed = served != null;
+    setQualityInfo(asked.quality, served: served);
+    if (served == null) {
+      _servedNotice = null;
+      return;
+    }
+    // 说明是核心库、直播源给的：有译文的换成当前语言
+    var note = (servedNote?.trim() ?? "").t;
+    var text = note.isEmpty
+        ? "实际播放的是「{served}」，平台没有提供「{asked}」"
+            .tf({
+            "served": qualityName(served),
+            "asked": qualityName(asked.quality),
+          })
+        : "实际播放的是「{served}」：{note}"
+            .tf({"served": qualityName(served), "note": note});
+    // 同一个直播间、同样的两档只在聊天区说一次（重连时不再说）；自己点的每次都提示
+    var notice = "${site.id}|$roomId|${asked.quality}|$served";
+    if (notice != _servedNotice) {
+      _servedNotice = notice;
+      addSysMsg(text);
+    }
+    if (manual) {
+      toast(text);
+    }
+  }
+
+  String? _servedNotice;
+
+  StreamSubscription<YouTubeRelayServed>? _relayServedSubscription;
+
+  /// YouTube 的地址经本机中转播放：主播中途换了清晰度时，中转换到最接近的一档接着放，
+  /// 播放不中断、这里也不会重新取地址，实际播的是哪一档由中转报过来（[onRelayServed]）
+  void initRelayServed() {
+    _relayServedSubscription = YouTubeSite.relayServed.listen(onRelayServed);
+  }
+
+  /// 中转报来实际播的一档变了：正在播的是它那个地址、选的还是当时那一档时，
+  /// 照取到地址时一样更新显示的清晰度（地址、线路不动）
+  @visibleForTesting
+  void onRelayServed(YouTubeRelayServed event) {
+    if (isClosed ||
+        site.id != Constant.kYouTube ||
+        currentQuality < 0 ||
+        currentQuality >= qualites.length) {
+      return;
+    }
+    var asked = qualites[currentQuality];
+    if (asked.quality != event.asked || !playUrls.contains(event.url)) {
+      return;
+    }
+    showServed(asked, event.servedQuality, event.servedNote);
   }
 
   void changePlayLine(int index) {
@@ -1395,6 +1641,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
   void initPlaylist() async {
     resetPlaybackRecovery();
+    _watchedLoad = _roomGeneration;
     await openPlaylist(startIndex: currentLineIndex < 0 ? 0 : currentLineIndex);
   }
 
@@ -1421,6 +1668,13 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     );
   }
 
+  /// 交给播放器的地址：开了“使用HTTPS链接”时把 http 换成 https（本机中转的不换）
+  @visibleForTesting
+  String playAddress(String url) =>
+      AppSettingsController.instance.playerForceHttps.value
+      ? StreamTuning.forceHttps(url)
+      : url;
+
   /// 打开当前线路列表，从 [startIndex] 开始播放
   Future<void> openPlaylist({int startIndex = 0}) async {
     var generation = _roomGeneration;
@@ -1429,10 +1683,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     final mediaList = <Media>[];
     for (var url in playUrls) {
-      var finalUrl = url;
-      if (AppSettingsController.instance.playerForceHttps.value) {
-        finalUrl = finalUrl.replaceAll("http://", "https://");
-      }
+      var finalUrl = playAddress(url);
       if (_useHlsRelay(url)) {
         // B 站的 HLS 线路走本机中转：长连接、并行下载、多留几段，见 HlsSegmentRelay
         finalUrl = await HlsSegmentRelay.instance.register(
@@ -1507,6 +1758,15 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   Timer? _stableTimer;
   StreamSubscription<bool>? _bufferingSubscription;
 
+  /// 播放时间多久没走（[ProgressWatch]），每 [kProgressCheck] 看一次
+  final ProgressWatch _progressWatch = ProgressWatch();
+  Timer? _progressTimer;
+
+  /// 打开了哪一次加载（[_roomGeneration]）的播放列表：手动刷新、换直播间以后，
+  /// 新的列表打开之前不看播放时间（画面还是原来的）
+  int _watchedLoad = 0;
+  static const Duration kProgressCheck = Duration(seconds: 5);
+
   /// 缓冲超过该时长视为卡死
   static const Duration kStallTimeout = Duration(seconds: 20);
 
@@ -1556,6 +1816,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   }
 
   void initPlaybackWatchdog() {
+    _progressTimer = Timer.periodic(kProgressCheck, (_) => checkProgress());
     _bufferingSubscription = player.stream.buffering.listen((buffering) {
       if (buffering) {
         _stableTimer?.cancel();
@@ -1581,12 +1842,44 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     recoverAttempts = 0;
     _stallTimer?.cancel();
     _stableTimer?.cancel();
+    _progressWatch.reset();
   }
 
   void disposePlaybackWatchdog() {
     _bufferingSubscription?.cancel();
     _stallTimer?.cancel();
     _stableTimer?.cancel();
+    _progressTimer?.cancel();
+  }
+
+  /// 看一次播放时间（[ProgressWatch]）：在播、时间却一直不走，就当卡住了重新连接
+  @visibleForTesting
+  void checkProgress({DateTime? now}) {
+    now ??= DateTime.now();
+    var state = player.state;
+    var active = !isClosed &&
+        !_recovering &&
+        _watchedLoad == _roomGeneration &&
+        liveStatus.value &&
+        detail.value != null &&
+        state.playing &&
+        !livePause.paused.value &&
+        !(iosPip?.mpvSuspended ?? false) &&
+        // 重连已经放弃（等手动刷新）、还没有清晰度时 recoverPlayback 什么都不做
+        recoverAttempts < kMaxRecoverAttempts &&
+        qualites.isNotEmpty &&
+        currentQuality >= 0;
+    var stalled = _progressWatch.stalledFor(now);
+    if (_progressWatch.check(
+      position: state.position,
+      active: active,
+      buffering: state.buffering,
+      now: now,
+    )) {
+      Log.w("播放时间 ${stalled.inSeconds} 秒没走"
+          "（${state.buffering ? "缓冲中" : "没在缓冲"}），重新连接");
+      recoverPlayback("卡住太久".t);
+    }
   }
 
   Future<void> recoverPlayback(String reason) async {
@@ -1608,6 +1901,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _stallTimer?.cancel();
     _stableTimer?.cancel();
     var generation = _recoverGeneration;
+    // 重连的时候用户换了清晰度：换成了，initPlaylist 让这次重连作废；
+    // 没换成（取不到地址），重连照旧进行，不能停在这里
     bool stale() => isClosed || generation != _recoverGeneration;
     try {
       while (!stale()) {
@@ -1618,6 +1913,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         }
         recoverAttempts++;
         var attempt = recoverAttempts;
+        Log.w("断流恢复：$reason，第 $attempt 次");
         addSysMsg("{reason}，正在重新连接（{attempt}/{kMaxRecoverAttempts}）".tf({
           "reason": reason,
           "attempt": attempt,
@@ -1654,7 +1950,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           var index =
               freshQualities.indexWhere((e) => e.quality == qualityName);
           if (index < 0) {
-            index = min(currentQuality, freshQualities.length - 1);
+            // 这一档的名字没有了：按原来的位置找，不落到只有声音的一档上
+            index = PlayPrefs.videoIndexNear(freshQualities, currentQuality);
           }
           var playUrl = await site.liveSite.getPlayUrls(
             detail: fresh,
@@ -1668,9 +1965,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           }
           qualites.value = freshQualities;
           currentQuality = index;
-          setQualityInfo(freshQualities[index].quality);
-          playUrls.value = playUrl.urls;
-          playHeaders = playUrl.headers;
+          applyPlayUrl(playUrl, freshQualities[index]);
           // 连续失败时轮换线路
           currentLineIndex = (attempt - 1) % playUrl.urls.length;
           await openPlaylist(startIndex: currentLineIndex);
@@ -1906,13 +2201,17 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// 最近 10 秒缓冲的最低值：HLS 按整段到达，当前值会周期性跳高
   final _bufferFloor = BufferFloor();
 
-  /// 当前播放的是 HLS（Twitch、Kick 等分段直播流）。B 站的线路有 FLV 也有 HLS，看当前线路
+  /// 当前播放的是按整段到达的流（Twitch、Kick 等的 HLS，YouTube 1080p 以上几档的中转）。
+  /// B 站的线路有 FLV 也有 HLS，看当前线路
+  @visibleForTesting
+  bool get debugPlayingSegmented => _playingHls;
+
   bool get _playingHls {
     var i = currentLineIndex;
     if (i >= 0 && i < playUrls.length) {
-      return StreamTuning.isHls(playUrls[i]);
+      return StreamTuning.isSegmented(playUrls[i]);
     }
-    return playUrls.any(StreamTuning.isHls);
+    return playUrls.any(StreamTuning.isSegmented);
   }
 
   void initCatchUp() {
@@ -2139,14 +2438,41 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     if (!liveStatus.value) {
       return;
     }
-    var playUrl = await site.liveSite
-        .getPlayUrls(detail: detail.value!, quality: qualites[currentQuality]);
+    var room = detail.value;
+    if (room == null || currentQuality < 0 || currentQuality >= qualites.length) {
+      toast("获取不到播放地址".t);
+      return;
+    }
+    var quality = qualites[currentQuality];
+    LivePlayUrl playUrl;
+    try {
+      playUrl = await site.liveSite.getPlayUrls(detail: room, quality: quality);
+    } catch (e) {
+      Log.logPrint(e);
+      toast(failText("获取不到播放地址".t, e));
+      return;
+    }
     if (playUrl.urls.isEmpty) {
-      SmartDialog.showToast("获取不到播放地址".t);
+      toast("获取不到播放地址".t);
       return;
     }
     Utils.copyToClipboard(playUrl.urls.first);
-    SmartDialog.showToast("已复制播放直链".t);
+    // 平台给的不是选的那一档：说明这条直链是哪一档
+    var served = servedLinkText(playUrl, quality.quality);
+    toast(served == null ? "已复制播放直链".t : "${"已复制播放直链".t}\n$served");
+  }
+
+  /// 取到的直链不是请求的那一档（[asked]）时的说明；就是请求的那一档时为 null
+  static String? servedLinkText(LivePlayUrl playUrl, String asked) {
+    var served = playUrl.servedQuality?.trim() ?? "";
+    if (served.isEmpty || served == asked) {
+      return null;
+    }
+    var note = (playUrl.servedNote?.trim() ?? "").t;
+    return note.isEmpty
+        ? "直链实际是「{served}」".tf({"served": qualityName(served)})
+        : "直链实际是「{served}」：{note}"
+            .tf({"served": qualityName(served), "note": note});
   }
 
   /// 底部打开播放器设置
@@ -2215,25 +2541,45 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void showQualitySheet() {
     Utils.showBottomSheet(
       title: "切换清晰度".t,
+      // 选中的是选的那一档；平台给了别的一档时，在那一档下面注明“正在播放”，
+      // 它没有选中，点它就能改选它。选中的一档可以再点一次重新取（平台没给、
+      // 上次没取到时；点已经选中的一项，onChanged 收到的是 null）
       child: RadioGroup(
         groupValue: currentQuality,
         onChanged: (e) {
           Get.back();
-          switchQualityManually(e ?? 0);
+          switchQualityManually(e ?? currentQuality);
         },
         child: ListView.builder(
           itemCount: qualites.length,
           itemBuilder: (_, i) {
             var item = qualites[i];
+            var note = qualityRowNote(i);
             return RadioListTile(
               value: i,
-              title: Text(item.quality.t),
+              toggleable: i == currentQuality,
+              title: Text(qualityName(item.quality)),
+              subtitle: note == null ? null : Text(note),
             );
           },
         ),
       ),
     );
   }
+
+  /// 第 [index] 档是选的那一档，平台给的却是别的一档（列表里在它下面注明）
+  bool qualityNotServed(int index) => _pickNotServed && index == currentQuality;
+
+  /// 第 [index] 档不是选的那一档，却是正在播的（列表里在它下面注明）
+  bool qualityPlayingInstead(int index) =>
+      index == servedQuality && index != currentQuality;
+
+  /// 清晰度列表里第 [index] 档下面的小字；没有要注明的时候为 null
+  String? qualityRowNote(int index) => qualityNotServed(index)
+      ? "平台没有提供这一档".t
+      : qualityPlayingInstead(index)
+          ? "正在播放".t
+          : null;
 
   void showPlayUrlsSheet() {
     Utils.showBottomSheet(
@@ -2254,7 +2600,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
               title: Text("线路{p}".tf({"p": i + 1})),
               secondary: Text(
                 [
-                  playUrls[i].contains(".flv") ? "FLV" : "HLS",
+                  StreamTuning.lineKind(playUrls[i]),
                   StreamTuning.lineNode(playUrls[i]),
                 ].where((e) => e.isNotEmpty).join(" · "),
               ),
@@ -2909,6 +3255,23 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     rxRoomId.value = roomId;
     // 多开：现在的清晰度还是原来那个直播间的，读到新的以后才报（主窗口记的也一样）
     _qualityRoom = null;
+    // 给原来那个直播间留的清晰度不带到新的直播间
+    _preferredQuality = null;
+    // 原来直播间的清晰度、线路不留给新的直播间：新的读到以前没有可选的，
+    // 新直播间取不到地址时也不会当成“原来在播”去重连
+    qualites.clear();
+    currentQuality = -1;
+    servedQuality = -1;
+    _pickNotServed = false;
+    _pendingAuto = null;
+    _pickedQuality = "";
+    _servedNotice = null;
+    _pipServedNotice = null;
+    currentQualityInfo.value = "";
+    playUrls.clear();
+    playHeaders = null;
+    currentLineIndex = -1;
+    currentLineInfo.value = "";
     // 弹幕设置按平台、直播间记忆时换成新直播间的
     _enterRoomContext();
     _noteWindowRoom();
@@ -3118,6 +3481,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     chatSearchFocusNode.dispose();
     disposePlaybackWatchdog();
     livePause.dispose();
+    _relayServedSubscription?.cancel();
     _scTimer?.cancel();
     _catchUpTimer?.cancel();
     _liveDurationTimer?.cancel(); // 页面关闭时取消定时器

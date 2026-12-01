@@ -23,7 +23,11 @@ class _Peer {
   /// 还没送到的最小化、还原（主窗口最小化了、又出来了）
   bool? minimized;
 
-  /// 取出要送的指令（minimize、restore，pin、unpin），没有时为 null
+  /// 还没送到的“播放时使用登录账号”的开关
+  bool? playLogin;
+
+  /// 取出要送的指令（minimize、restore，pin、unpin，playlogin、noplaylogin），
+  /// 没有时为 null
   String? take() {
     var minimized = this.minimized;
     if (minimized != null) {
@@ -34,6 +38,11 @@ class _Peer {
     if (pin != null) {
       this.pin = null;
       return pin ? "pin" : "unpin";
+    }
+    var playLogin = this.playLogin;
+    if (playLogin != null) {
+      this.playLogin = null;
+      return playLogin ? "playlogin" : "noplaylogin";
     }
     return null;
   }
@@ -49,7 +58,8 @@ class _Peer {
 ///   （只收 [WindowChange] 列出的几种，内容不对回 400），
 ///   `POST /state` 报告这个窗口在看的直播间和位置（[WindowReport]，交给 [onReport]），
 ///   `GET /wait` 等主窗口的指令（要它关掉时回 close，主窗口置顶变了时回 pin 或 unpin，
-///   主窗口最小化、又出来了时回 minimize 或 restore，没事时过一会儿回 none）
+///   主窗口最小化、又出来了时回 minimize 或 restore，
+///   “播放时使用登录账号”开、关时回 playlogin 或 noplaylogin，没事时过一会儿回 none）
 class WindowServer {
   WindowServer(
     this.sink, {
@@ -60,12 +70,19 @@ class WindowServer {
 
   static const tokenHeader = "x-sl-token";
 
+  /// 等指令时带着的“播放时使用登录账号”的开关（1、0）
+  static const playLoginHeader = "x-sl-playlogin";
+
   /// 报告很小，超过这么大的不收
   static const maxReport = 16 * 1024;
 
   final WindowChangeSink sink;
   final Duration pollTimeout;
   final int maxBody;
+
+  /// “播放时使用登录账号”现在的开关：副窗口各有一份（核心库的 PlayLogin），
+  /// 来等指令时不一样的（快照复制以后改的、没收到通知的）马上告诉它
+  bool Function()? playLoginNow;
 
   /// 副窗口报告了在看的直播间、位置；[token] 是哪个副窗口的口令
   void Function(String token, WindowReport report)? onReport;
@@ -118,6 +135,14 @@ class WindowServer {
   void setMinimized(bool value) {
     for (var peer in _peers) {
       peer.minimized = value;
+      _deliver(peer);
+    }
+  }
+
+  /// “播放时使用登录账号”开、关了：所有副窗口跟着变（它们取清晰度、播放地址时带不带登录）
+  void setPlayLogin(bool value) {
+    for (var peer in _peers) {
+      peer.playLogin = value;
       _deliver(peer);
     }
   }
@@ -195,7 +220,7 @@ class WindowServer {
         return await _reply(response, HttpStatus.ok, {"ok": true});
       }
       if (request.method == "GET" && path == "/wait") {
-        return await _wait(peer, response);
+        return await _wait(peer, request, response);
       }
       if (request.method == "POST" && path == "/op") {
         return await _op(request, response);
@@ -211,8 +236,9 @@ class WindowServer {
     }
   }
 
-  Future<void> _wait(_Peer peer, HttpResponse response) async {
-    var command = peer.command ?? peer.take();
+  Future<void> _wait(
+      _Peer peer, HttpRequest request, HttpResponse response) async {
+    var command = peer.command ?? peer.take() ?? _playLoginFor(request);
     if (command == null) {
       _complete(peer, "none");
       var waiting = Completer<String>();
@@ -226,6 +252,15 @@ class WindowServer {
       }
     }
     await _reply(response, HttpStatus.ok, {"cmd": command});
+  }
+
+  String? _playLoginFor(HttpRequest request) {
+    var theirs = request.headers.value(playLoginHeader);
+    var now = playLoginNow?.call();
+    if (now == null || theirs == null || (theirs == "1") == now) {
+      return null;
+    }
+    return now ? "playlogin" : "noplaylogin";
   }
 
   /// 只有口令对的副窗口能走到这里；太大的读完扔掉，返回 null（回 413，对方能收到回复）

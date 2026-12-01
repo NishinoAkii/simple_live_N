@@ -370,9 +370,29 @@ class LiveSourceSettingsController extends GetxController {
     }
   }
 
+  /// 一键全部更新：先检查所有订阅，再更新有新版本的直播源
   Future<void> updateAll() async {
-    var list = service.updates.toList();
+    if (checking.value || _busy) {
+      return;
+    }
+    if (service.subscriptions.isEmpty) {
+      SmartDialog.showToast("还没有添加订阅，没法检查更新".t);
+      return;
+    }
+    checking.value = true;
+    var list = <LiveSourceIndexEntry>[];
+    try {
+      list = await service.checkUpdates();
+    } catch (e) {
+      Log.logPrint(e);
+      SmartDialog.showToast("检查更新失败：{errorText}".tf({"errorText": LiveSourceService.errorText(e)}));
+      return;
+    } finally {
+      checking.value = false;
+    }
+    refreshAllSubscriptions();
     if (list.isEmpty) {
+      SmartDialog.showToast("所有直播源都是最新的".t);
       return;
     }
     // 权限没有扩大的直接更新；扩大了的（新域名、新的敏感功能、签名变化）不自动装，逐个问用户

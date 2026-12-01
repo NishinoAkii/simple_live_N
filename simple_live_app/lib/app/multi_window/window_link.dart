@@ -155,11 +155,16 @@ class MainWindowLink {
 
   /// 一直等主窗口的指令：要这个窗口关掉时调用 [onClose]；主窗口的置顶变了时调用
   /// [onPin]（跟着置顶或取消）；主窗口最小化、又出来了时调用 [onMinimize]；
-  /// 连不上时算主窗口不在了（电脑睡醒、主窗口卡住以后没回应的不算，接着等）
+  /// 主窗口里改了“播放时使用登录账号”时调用 [onPlayLogin]；
+  /// 连不上时算主窗口不在了（电脑睡醒、主窗口卡住以后没回应的不算，接着等）。
+  /// [playLoginNow] 是这个窗口现在的开关：和主窗口的不一样时（没收到通知）马上收到
+  /// [onPlayLogin]
   Future<void> watch({
     required void Function() onClose,
     void Function(bool pinned)? onPin,
     void Function(bool minimized)? onMinimize,
+    void Function(bool on)? onPlayLogin,
+    bool Function()? playLoginNow,
   }) async {
     while (_online && !_closed) {
       String? command;
@@ -168,6 +173,11 @@ class MainWindowLink {
             .get(InternetAddress.loopbackIPv4.address, port, "/wait")
             .timeout(timeout);
         request.headers.set(WindowServer.tokenHeader, token);
+        var playLogin = playLoginNow?.call();
+        if (playLogin != null) {
+          request.headers
+              .set(WindowServer.playLoginHeader, playLogin ? "1" : "0");
+        }
         var response = await request
             .close()
             .timeout(pollTimeout + pollGrace);
@@ -195,6 +205,8 @@ class MainWindowLink {
         onPin?.call(command == "pin");
       } else if (command == "minimize" || command == "restore") {
         onMinimize?.call(command == "minimize");
+      } else if (command == "playlogin" || command == "noplaylogin") {
+        onPlayLogin?.call(command == "playlogin");
       }
     }
   }

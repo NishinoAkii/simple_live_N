@@ -13,6 +13,7 @@ import 'dart:isolate';
 
 import 'package:simple_live_core/src/common/core_error.dart';
 import 'package:simple_live_core/src/common/core_log.dart';
+import 'package:simple_live_core/src/common/play_login.dart';
 import 'package:simple_live_core/src/script/live_source_overrides.dart';
 import 'package:simple_live_core/src/script/script_host.dart';
 import 'package:simple_live_core/src/common/core_text.dart';
@@ -261,6 +262,8 @@ class ScriptSourceWorker {
     }
     var id = ++_nextId;
     message["id"] = id;
+    // 后台 isolate 读不到这里的 PlayLogin：每个请求带上当前的值
+    message["pl"] = PlayLogin.enabled;
     var pending = _Pending(Completer<dynamic>(), label, conn);
     var limit = timeout ?? ScriptWorkerSettings.callTimeout;
     pending.timer = Timer(limit, () {

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/common/room_area.dart';
@@ -14,6 +16,14 @@ import 'package:simple_live_core/src/model/tars/huya_user_id.dart';
 import 'package:tars_dart/tars/net/base_tars_http.dart';
 
 class HuyaSite implements LiveSite, LiveSearchAllSite {
+  /// 登录 Cookie（网页登录 huya.com 后的整串 Cookie），没登录时为空。
+  /// “播放时使用登录账号”开着时取播放地址的令牌带上它，用来获取登录用户
+  /// 可看的清晰度（见 [getCndTokenInfoEx]）。不登录也能看直播
+  String cookie = "";
+
+  /// 登录账号的 uid（Cookie 里的 yyuid），没登录时为 0
+  int get loginUid => huyaCookieUid(cookie);
+
   static const baseUrl = "https://m.huya.com/";
   final String kUserAgent =
       "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.91 Mobile Safari/537.36 Edg/117.0.0.0";
@@ -29,6 +39,10 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
 
   final BaseTarsHttp tupClient =
   BaseTarsHttp("http://wup.huya.com", "liveui", headers: requestHeaders);
+
+  /// 带登录取令牌用的 wup 入口：走 https，Cookie 不走明文 http
+  late final BaseTarsHttp tupLoginClient =
+      BaseTarsHttp("https://wup.huya.com", "liveui", headers: requestHeaders);
 
   String? playUserAgent;
   @override
@@ -139,7 +153,7 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
           name: "原画",
           bitRate: 0,
         ),
-        HuyaBitRateModel(name: "高清", bitRate: 2000),
+        HuyaBitRateModel(name: "超清", bitRate: 2000),
       ];
     }
     // if (urlData.lines.isEmpty) {
@@ -152,7 +166,10 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
     // }
     //var url = getRealUrl(urlData.url);
 
-    for (var item in urlData.bitRates) {
+    // 服务器的顺序（高的在前）；sort 越大越清晰
+    var bitRates = urlData.bitRates;
+    for (var i = 0; i < bitRates.length; i++) {
+      var item = bitRates[i];
       // var urls = <String>[];
       // for (var line in urlData.lines) {
       //   var src = line.line;
@@ -184,6 +201,7 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
           "bitRate": item.bitRate,
         },
         quality: item.name,
+        sort: bitRates.length - i,
       ));
     }
 
@@ -214,11 +232,48 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
       {required LiveRoomDetail detail,
       required LivePlayQuality quality}) async {
     var ls = <String>[];
-    for (var element in quality.data["urls"]) {
-      var line = element as HuyaLineModel;
-      var url = await getPlayUrl(line, quality.data["bitRate"]);
-      ls.add(url);
+    int bitRate = quality.data["bitRate"];
+    var lines = <HuyaLineModel>[
+      for (var element in quality.data["urls"]) element as HuyaLineModel,
+    ];
+    // 登录、开关和暂停只看开头的，日志照这时的情况写
+    var hasLogin = loginUid > 0;
+    var switchOff = hasLogin && !PlayLogin.enabled;
+    var paused = hasLogin && !switchOff && _loginTokenPaused;
+    // 带登录取令牌没成功一次后，其余线路照游客取，不再每条线路都试
+    var withLogin = hasLogin && !switchOff && !paused;
+    var loggedIn = 0;
+    for (var line in lines) {
+      var token = await _cdnToken(line.streamName, withLogin: withLogin);
+      withLogin = token.loggedIn;
+      if (token.loggedIn) {
+        loggedIn++;
+      }
+      ls.add(_playUrl(line, bitRate, token.token));
     }
+    // 全部线路用的是带登录的令牌时，另加一条游客令牌的线路（第一条线路），
+    // 带登录的令牌不被 CDN 接受时，换线路、断流重连能换到它
+    var guestLine = 0;
+    if (withLogin && loggedIn > 0) {
+      try {
+        var token = await _cdnToken(lines.first.streamName, withLogin: false);
+        ls.add(_playUrl(lines.first, bitRate, token.token));
+        guestLine = 1;
+      } catch (e) {
+        CoreLog.w("虎牙：另加的游客令牌线路没取到（${e.runtimeType}）");
+      }
+    }
+    // 虎牙的令牌回复里没有实际给的码率档，这里只记请求的档和令牌是不是带登录取的。
+    // 游客也能取到列出的全部档，开关关着时不给说明
+    var how = !hasLogin
+        ? "游客"
+        : switchOff
+            ? "开关关闭，照游客取令牌"
+            : paused
+                ? "带登录取令牌暂停（上次连不上），照游客取"
+                : "带登录取令牌 $loggedIn/${lines.length} 条线路"
+                    "${guestLine > 0 ? "，另加 $guestLine 条游客令牌线路" : ""}";
+    CoreLog.i("虎牙取流：请求码率档 ${bitRate > 0 ? bitRate : "原画"}，$how");
     // 最新UA需要额外验证，此方法暂时弃用
     // var ua = await getHuYaUA();
     return LivePlayUrl(
@@ -245,6 +300,11 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
 
   Future<String> getPlayUrl(HuyaLineModel line, int bitRate) async {
     var antiCode = await getCndTokenInfoEx(line.streamName);
+    return _playUrl(line, bitRate, antiCode);
+  }
+
+  /// 用令牌 [antiCode] 拼一条线路的 FLV 地址。地址里没有登录信息
+  String _playUrl(HuyaLineModel line, int bitRate, String antiCode) {
     antiCode = buildAntiCode(line.streamName, line.presenterUid, antiCode);
     var url = '${line.line}/${line.streamName}.flv?${antiCode}&codec=264';
     if (bitRate > 0) {
@@ -350,16 +410,108 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
     return resp.vPackage;
   }
 
-  /// return sFlvToken
+  /// 一条流的 CDN 令牌（sFlvToken）。登录了先带登录取，见 [_cdnToken]
   Future<String> getCndTokenInfoEx(String stream) async {
-    var func = "getCdnTokenInfoEx";
-    var tid = HuyaUserId();
-    tid.sHuYaUA = "pc_exe&7060000&official";
-    var tReq = GetCdnTokenExReq();
-    tReq.tId = tid;
-    tReq.sStreamName = stream;
-    var resp = await tupClient.tupRequest(func, tReq, GetCdnTokenExResp());
+    return (await _cdnToken(stream, withLogin: _playWithLogin)).token;
+  }
+
+  /// 取令牌时带登录：已登录且“播放时使用登录账号”开着（[PlayLogin.enabled]）。
+  /// 开关关着时取令牌的请求和游客的一样
+  bool get _playWithLogin => PlayLogin.enabled && loginUid > 0;
+
+  /// 带登录取令牌最多等这么久，过了照游客取。也是带登录那个 wup 入口的
+  /// 连接和等回复时限，超时的请求由 dio 断开（wup 入口本身几乎不限时）
+  Duration loginTokenTimeout = const Duration(seconds: 8);
+
+  /// 带登录取令牌超时或连不上后，这么久内直接照游客取，不再每次多等
+  Duration loginTokenPause = const Duration(minutes: 5);
+
+  DateTime? _loginTokenPauseUntil;
+
+  bool get _loginTokenPaused {
+    var until = _loginTokenPauseUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  /// 超时、连不上算网络问题，暂停带登录取令牌；登录失效等别的错误回得快，不暂停
+  static bool _isNetworkFailure(Object e) {
+    if (e is TimeoutException) {
+      return true;
+    }
+    if (e is DioException) {
+      return e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.connectionError;
+    }
+    return false;
+  }
+
+  /// 取令牌时请求里的用户信息。[withLogin]、已登录且开关开着时带上 uid
+  /// （Cookie 的 yyuid）、设备号（guid）和整串 Cookie，和网页播放器取令牌时
+  /// 一样（vplayer.js 的 _getUserId）；否则只有客户端标识，和以前一样
+  HuyaUserId cdnTokenUserId({required bool withLogin}) {
+    var tid = HuyaUserId()..sHuYaUA = "pc_exe&7060000&official";
+    if (withLogin && _playWithLogin) {
+      tid
+        ..lUid = loginUid
+        ..sGuid = huyaCookieValue(cookie, "guid")
+        ..sCookie = cookie;
+    }
+    return tid;
+  }
+
+  Future<String> _requestCdnToken(
+    BaseTarsHttp client,
+    String stream, {
+    required bool withLogin,
+  }) async {
+    var tReq = GetCdnTokenExReq()
+      ..tId = cdnTokenUserId(withLogin: withLogin)
+      ..sStreamName = stream;
+    var resp = await client.tupRequest(
+      "getCdnTokenInfoEx",
+      tReq,
+      GetCdnTokenExResp(),
+    );
     return resp.sFlvToken;
+  }
+
+  /// 取一条流的令牌，[loggedIn] 表示用的是带登录取到的。
+  ///
+  /// 虎牙网页播放器取令牌时请求里带着登录信息。网页上游客选 3M 以上的档时
+  /// 提示“请先登录”（vplayerUI.js），只是网页的限制：游客令牌实测能取到列出的
+  /// 全部档。虎牙VIP 的 4K 等会员档按账号开放，所以登录了先带登录取（走
+  /// https）；出错、超时或令牌为空时照游客再取一次，登录失效不影响播放。
+  /// 超时、连不上后 [loginTokenPause] 内只照游客取。开关关着时只照游客取
+  Future<({String token, bool loggedIn})> _cdnToken(
+    String stream, {
+    required bool withLogin,
+  }) async {
+    if (withLogin && _playWithLogin && !_loginTokenPaused) {
+      tupLoginClient.dio.options
+        ..connectTimeout = loginTokenTimeout
+        ..sendTimeout = loginTokenTimeout
+        ..receiveTimeout = loginTokenTimeout;
+      try {
+        var token = await _requestCdnToken(
+          tupLoginClient,
+          stream,
+          withLogin: true,
+        ).timeout(loginTokenTimeout);
+        if (token.isNotEmpty) {
+          return (token: token, loggedIn: true);
+        }
+        CoreLog.w("虎牙：带登录取令牌返回为空，照游客再取一次");
+      } catch (e) {
+        if (_isNetworkFailure(e)) {
+          _loginTokenPauseUntil = DateTime.now().add(loginTokenPause);
+        }
+        CoreLog.w("虎牙：带登录取令牌没成功，照游客再取一次（${e.runtimeType}）");
+      }
+    }
+    var token = await _requestCdnToken(tupClient, stream, withLogin: false);
+    return (token: token, loggedIn: false);
   }
 
   @override
@@ -428,16 +580,7 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
 
     //清晰度
     var biterates = tLiveInfo["tLiveStreamInfo"]["vBitRateInfo"]["value"];
-    for (var item in biterates) {
-      var name = item["sDisplayName"].toString();
-      if (name.contains("HDR")) {
-        continue;
-      }
-      huyaBiterates.add(HuyaBitRateModel(
-        bitRate: item["iBitRate"],
-        name: name,
-      ));
-    }
+    huyaBiterates.addAll(huyaBitRates(biterates));
 
     var topSid = roomInfo["topSid"];
     var subSid = roomInfo["subSid"];
@@ -471,6 +614,30 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
       url: "https://www.huya.com/$roomId",
       area: LiveRoomArea.huya(roomInfo["roomInfo"]),
     );
+  }
+
+  /// 直播间的清晰度（vBitRateInfo），保持服务器的顺序，名字带 HDR 的不要。
+  ///
+  /// 码率 0 的一项是原画（请求不带 ratio）。虎牙给它的名字是直播间的蓝光上限
+  /// （蓝光20M）或超清、流畅，同样的名字在别的直播间是转码档，按名字记住的
+  /// 清晰度会选错，所以这一项叫“原画”；已有别的项叫原画时不改
+  static List<HuyaBitRateModel> huyaBitRates(dynamic items) {
+    var list = <HuyaBitRateModel>[];
+    for (var item in items) {
+      var name = item["sDisplayName"].toString();
+      if (name.contains("HDR")) {
+        continue;
+      }
+      list.add(HuyaBitRateModel(
+        bitRate: item["iBitRate"],
+        name: name,
+      ));
+    }
+    var source = list.indexWhere((e) => e.bitRate == 0);
+    if (source >= 0 && list.every((e) => e.name != "原画")) {
+      list[source] = HuyaBitRateModel(bitRate: 0, name: "原画");
+    }
+    return list;
   }
 
   /// 开播时间（秒级时间戳，和其他平台的 showTime 一样）。
@@ -629,7 +796,7 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
 
   // String getRealUrl(String e) {
   //   //https://github.com/wbt5/real-url/blob/master/huya.py
-  //   //使用ChatGPT转换的Dart代码,ChatGPT真好用
+  //   //由其他语言的实现转换为 Dart 的代码
   //   List<String> iAndB = e.split('?');
   //   String i = iAndB[0];
   //   String b = iAndB[1];
@@ -663,7 +830,7 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
   String processAnticode(String anticode, String uid, String streamname) {
     // 来源：https://github.com/iceking2nd/real-url/blob/master/huya.py
     // https://github.com/SeaHOH/ykdl/blob/master/ykdl/extractors/huya/live.py
-    // 通过ChatGPT转换的Dart代码
+    // 由其他语言的实现转换为 Dart 的代码
     var query = Uri.splitQueryString(anticode);
 
     query["t"] = "103";

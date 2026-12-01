@@ -22,6 +22,10 @@ const int kLiveSourceApiVersion = 1;
 /// - settings：settings 字段声明的设置项显示在源的详情页里，脚本用 Settings.get(key) 读
 /// - hash：Hash.md5 / sha1 / sha256 / sha512 / hmac（在 App 里算，比 CryptoJS 快）
 /// - overrides：overrides = "bilibili" 之类的脚本替换内置平台的一部分功能（§9），可选 useAccount
+/// - audioOnly：qualities() 的一项可以带 audioOnly: true（只有声音），App 自动选清晰度时跳过它
+/// - servedQuality：playUrls() 可以返回 servedQuality、servedNote（平台实际给的那一档和原因）
+/// - playLogin：App.playLogin（设置“播放时使用登录账号”）、App.accountLoggedIn（useAccount
+///   修正拿到了帐号）；Http 请求的 play: true 在它关着时按游客发，guest: true 总按游客发
 const List<String> kLiveSourceFeatures = [
   "emotes",
   "login",
@@ -31,6 +35,9 @@ const List<String> kLiveSourceFeatures = [
   "settings",
   "hash",
   "overrides",
+  "audioOnly",
+  "servedQuality",
+  "playLogin",
 ];
 
 final RegExp kLiveSourceKeyPattern = RegExp(r'^[a-z0-9_]+$');

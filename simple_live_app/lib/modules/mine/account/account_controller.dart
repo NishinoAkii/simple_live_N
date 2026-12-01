@@ -9,6 +9,7 @@ import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
+import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/kick_account_service.dart';
 import 'package:simple_live_app/services/live_source_service.dart';
 import 'package:simple_live_app/services/twitch_account_service.dart';
@@ -104,6 +105,42 @@ class AccountController extends GetxController {
     }
   }
 
+  void huyaTap() async {
+    if (HuyaAccountService.instance.logined.value) {
+      var result =
+          await Utils.showAlertDialog("确定要退出虎牙账号吗？".t, title: "退出登录".t);
+      if (result) {
+        HuyaAccountService.instance.logout();
+      }
+      return;
+    }
+    huyaLoginSheet();
+  }
+
+  /// 虎牙的登录方式：网页登录，或者粘贴浏览器里的整串 Cookie。
+  /// 网页登录时每两秒看一次 Cookie，还没登录完不提示（quiet）
+  void huyaLoginSheet() {
+    var service = HuyaAccountService.instance;
+    tokenLoginSheet(
+      title: "登录虎牙".t,
+      webArgs: WebCookieLoginArgs(
+        title: "虎牙账号登录".t,
+        loginUrl: "https://www.huya.com/",
+        cookieUrl: "https://www.huya.com",
+        // 登录后才有的两项，出现任意一个就把整串 Cookie 交出去
+        cookieName: "yyuid",
+        otherCookieNames: const ["udb_passport"],
+        wholeCookie: true,
+        tip: "点右上角“登录”，完成后自动返回".t,
+        onCookie: (cookie) => service.login(cookie, quiet: true),
+      ),
+      tokenSubtitle: "粘贴浏览器里的整串 Cookie".t,
+      tokenHint:
+          "浏览器登录 huya.com 后按 F12 → 网络(Network)，点一个 www.huya.com 的请求，复制请求标头里 Cookie 的整串内容".t,
+      onToken: (cookie) => service.login(cookie),
+    );
+  }
+
   /// 是否可以使用网页登录（需要系统 WebView）
   bool get supportWebLogin =>
       Platform.isAndroid ||
@@ -166,6 +203,7 @@ class AccountController extends GetxController {
     required WebCookieLoginArgs webArgs,
     required String tokenHint,
     required Future<bool> Function(String) onToken,
+    String? tokenSubtitle,
   }) {
     Utils.showBottomSheet(
       title: title,
@@ -188,7 +226,7 @@ class AccountController extends GetxController {
           ListTile(
             leading: const Icon(Icons.edit_outlined),
             title: Text("Cookie 登录".t),
-            subtitle: Text("粘贴浏览器 Cookie 里的一项".t),
+            subtitle: Text(tokenSubtitle ?? "粘贴浏览器 Cookie 里的一项".t),
             trailing: const Icon(Icons.chevron_right),
             onTap: () async {
               Get.back();

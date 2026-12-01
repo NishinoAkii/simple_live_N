@@ -85,7 +85,8 @@ class BiliBiliQRLoginController extends GetxController {
         });
         if (cookies.isNotEmpty) {
           var cookieStr = cookies.join(";");
-          Log.i(cookieStr);
+          // 日志不写 Cookie 内容
+          Log.i("哔哩哔哩扫码登录成功：${cookies.length} 个 Cookie");
           BiliBiliAccountService.instance.setCookie(cookieStr);
           await BiliBiliAccountService.instance.loadUserInfo();
           Get.back();

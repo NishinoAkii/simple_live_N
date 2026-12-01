@@ -72,6 +72,24 @@ https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/94/index.m3u8
     expect(variants.any((e) => e.audioOnly), isFalse);
   });
 
+  test('YouTube portrait live is named by the short side', () {
+    const master = '''#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,CODECS="mp4a.40.2,avc1.4D402A",RESOLUTION=1080x1906,FRAME-RATE=30,VIDEO-RANGE=SDR
+https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/96/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1500000,CODECS="mp4a.40.2,avc1.4D401F",RESOLUTION=720x1270,FRAME-RATE=30,VIDEO-RANGE=SDR
+https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/95/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=290000,CODECS="mp4a.40.5,avc1.4D400C",RESOLUTION=144x254,FRAME-RATE=30,VIDEO-RANGE=SDR
+https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/91/index.m3u8
+''';
+    var variants = parseHlsMaster(
+      master,
+      Uri.parse('https://manifest.googlevideo.com/api/manifest/hls_variant/x'),
+    );
+    expect(variants.map((e) => e.name), ['1080p', '720p', '144p']);
+    expect(variants.first.id, '1080x1906');
+    expect(variants.first.shortSide, 1080);
+  });
+
   group('lists', () {
     test('live destination: only live videos, room id is the channel', () {
       var rooms = parseYouTubeLiveRooms(fixture('browse_live.json'));

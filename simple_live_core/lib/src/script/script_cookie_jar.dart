@@ -71,31 +71,79 @@ class _StoredCookie {
 bool _domainMatch(String host, String domain) =>
     host == domain || host.endsWith(".$domain");
 
-/// 一个直播源自己的 Cookie 罐，保存在 data/<key>/cookies.json
+/// 一个直播源自己的 Cookie 罐，保存在 data/<key>/cookies.json。
+///
+/// 多开窗口时每个窗口是一个进程，各有一个罐，写的是同一个文件。保存前先看文件是不是被
+/// 别的窗口改过：改过就合并（自己从上次保存以来改的、删的照自己的，别的照文件里的），
+/// 不整份覆盖，别的窗口里登录的账号不会被这个窗口的保存冲掉
 class LiveSourceCookieJar {
   final File? file;
   final List<_StoredCookie> _cookies = [];
   bool _loaded = false;
   Timer? _saveTimer;
 
+  /// 上次读、写以来自己改过或删过的 Cookie（名字、域名、路径）
+  final Set<String> _touched = {};
+
+  /// 上次读、写时文件的修改时间和大小：不一样了就是别的窗口写过
+  String _diskStamp = "";
+
   static const int _maxCookies = 400;
 
   LiveSourceCookieJar(this.file);
+
+  static String _key(_StoredCookie c) => "${c.name}\n${c.domain}\n${c.path}";
+
+  static String _stampOf(File f) {
+    try {
+      var stat = f.statSync();
+      if (stat.type == FileSystemEntityType.notFound) return "";
+      return "${stat.modified.microsecondsSinceEpoch}/${stat.size}";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  static List<_StoredCookie> _read(File f) {
+    var result = <_StoredCookie>[];
+    try {
+      var list = jsonDecode(f.readAsStringSync());
+      if (list is List) {
+        for (var item in list) {
+          var c = _StoredCookie.fromJson(item);
+          if (c != null && !c.expired) result.add(c);
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
 
   void _load() {
     if (_loaded) return;
     _loaded = true;
     var f = file;
     if (f == null || !f.existsSync()) return;
-    try {
-      var list = jsonDecode(f.readAsStringSync());
-      if (list is List) {
-        for (var item in list) {
-          var c = _StoredCookie.fromJson(item);
-          if (c != null && !c.expired) _cookies.add(c);
-        }
-      }
-    } catch (_) {}
+    _diskStamp = _stampOf(f);
+    _cookies.addAll(_read(f));
+  }
+
+  /// 文件被别的窗口写过：自己没动过的 Cookie 照文件里的（多了的加上，没了的去掉），
+  /// 自己动过的照自己的
+  void _mergeDisk(File f) {
+    var disk = _read(f);
+    var diskKeys = {for (var c in disk) _key(c)};
+    _cookies.removeWhere(
+      (c) => !_touched.contains(_key(c)) && !diskKeys.contains(_key(c)),
+    );
+    for (var c in disk) {
+      var key = _key(c);
+      if (_touched.contains(key)) continue;
+      _cookies.removeWhere((e) => _key(e) == key);
+      _cookies.add(c);
+    }
+    while (_cookies.length > _maxCookies) {
+      _cookies.removeAt(0);
+    }
   }
 
   /// 请求 [uri] 时带的 Cookie 头（"a=1; b=2"），没有时为空字符串
@@ -142,6 +190,7 @@ class LiveSourceCookieJar {
 
   void clear() {
     _load();
+    _touched.addAll(_cookies.map(_key));
     _cookies.clear();
     _scheduleSave();
   }
@@ -150,6 +199,7 @@ class LiveSourceCookieJar {
   int removeFor(Uri uri) {
     _load();
     var before = _cookies.length;
+    _touched.addAll(_cookies.where((c) => c.matches(uri)).map(_key));
     _cookies.removeWhere((c) => c.expired || c.matches(uri));
     var removed = before - _cookies.length;
     if (removed > 0) _scheduleSave();
@@ -221,6 +271,7 @@ class LiveSourceCookieJar {
       expires: expires,
     );
     if (cookie.expired) {
+      _touched.add(_key(cookie));
       _cookies.removeWhere(
         (c) =>
             c.name == cookie.name &&
@@ -233,6 +284,7 @@ class LiveSourceCookieJar {
   }
 
   void _put(_StoredCookie cookie) {
+    _touched.add(_key(cookie));
     _cookies.removeWhere(
       (c) =>
           c.name == cookie.name &&
@@ -274,10 +326,95 @@ class LiveSourceCookieJar {
     try {
       _cookies.removeWhere((c) => c.expired);
       await f.parent.create(recursive: true);
+      if (_stampOf(f) != _diskStamp) {
+        _mergeDisk(f);
+      }
       await writeFileAtomic(
         f,
         jsonEncode(_cookies.map((e) => e.toJson()).toList()),
       );
+      _touched.clear();
+      _diskStamp = _stampOf(f);
+    } catch (_) {}
+  }
+}
+
+/// 直播源的 Storage、设置：一个 JSON 文件。和 Cookie 罐一样，保存前先看文件是不是被
+/// 别的窗口改过，改过就合并（自己改的、删的键照自己的，别的照文件里的）
+class LiveSourceJsonStore {
+  final File file;
+  Map<String, dynamic>? _data;
+  Timer? _saveTimer;
+  final Set<String> _touched = {};
+  String _diskStamp = "";
+
+  LiveSourceJsonStore(this.file);
+
+  static Map<String, dynamic> _read(File f) {
+    try {
+      var j = jsonDecode(f.readAsStringSync());
+      if (j is Map) return Map<String, dynamic>.from(j);
+    } catch (_) {}
+    return {};
+  }
+
+  Map<String, dynamic> _load() {
+    if (_data != null) return _data!;
+    var data = <String, dynamic>{};
+    if (file.existsSync()) {
+      _diskStamp = LiveSourceCookieJar._stampOf(file);
+      data = _read(file);
+    }
+    return _data = data;
+  }
+
+  Future<dynamic> get(dynamic key) async => _load()[key.toString()];
+
+  Map<String, dynamic> snapshot() => Map.of(_load());
+
+  void setSync(String key, dynamic value) {
+    _load()[key] = value;
+    _touched.add(key);
+    _schedule();
+  }
+
+  void removeSync(String key) {
+    _load().remove(key);
+    _touched.add(key);
+    _schedule();
+  }
+
+  Future<void> set(dynamic key, dynamic value) async =>
+      setSync(key.toString(), value);
+
+  Future<void> remove(dynamic key) async => removeSync(key.toString());
+
+  void _schedule() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 300), () {
+      unawaited(flush());
+    });
+  }
+
+  Future<void> flush() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    var data = _data;
+    if (data == null) return;
+    try {
+      await file.parent.create(recursive: true);
+      if (LiveSourceCookieJar._stampOf(file) != _diskStamp) {
+        var disk = _read(file);
+        data.removeWhere(
+          (key, _) => !_touched.contains(key) && !disk.containsKey(key),
+        );
+        disk.forEach((key, value) {
+          if (!_touched.contains(key)) data[key] = value;
+        });
+      }
+      await writeFileAtomic(file, jsonEncode(data));
+      _touched.clear();
+      _diskStamp = LiveSourceCookieJar._stampOf(file);
     } catch (_) {}
   }
 }

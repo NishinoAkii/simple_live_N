@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hive/hive.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+import 'package:simple_live_app/app/exit_guard.dart';
 import 'package:simple_live_app/app/multi_window/multi_window.dart';
 import 'package:simple_live_app/app/multi_window/secondary_process.dart';
 import 'package:simple_live_app/app/multi_window/window_apply.dart';
@@ -725,6 +726,102 @@ void main() {
     }
   });
 
+  test("播放时使用登录账号：主窗口里改了，开着的副窗口都跟着变", () async {
+    MemoryStorage.install();
+    PlayLogin.enabled = true;
+    var host = WindowHost(AppWindowChangeSink(), WindowSetRecorder());
+    MultiWindow.debugHost = host;
+    var links = <MainWindowLink>[];
+    addTearDown(() async {
+      for (var l in links) {
+        l.dispose();
+      }
+      MultiWindow.debugHost = null;
+      host.dispose();
+      PlayLogin.enabled = true;
+      Get.reset();
+      await host.server.close();
+    });
+    await host.server.start();
+    var got = [<bool>[], <bool>[]];
+    for (var i = 0; i < 2; i++) {
+      var l = MainWindowLink(
+        port: host.server.port,
+        token: host.server.addPeer(),
+      );
+      links.add(l);
+      unawaited(l.watch(
+        onClose: () {},
+        playLoginNow: () => got[i].isEmpty ? true : got[i].last,
+        onPlayLogin: got[i].add,
+      ));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    // 开关和主窗口一样：不通知
+    expect(got, [<bool>[], <bool>[]]);
+
+    // 主窗口的设置里关了：存下来，两个副窗口都收到
+    var settings = AppSettingsController();
+    settings.setPlayWithLogin(false);
+    expect(PlayLogin.enabled, isFalse);
+    await _until(() => got[0].length == 1 && got[1].length == 1);
+    // 再打开
+    settings.setPlayWithLogin(true);
+    await _until(() => got[0].length == 2 && got[1].length == 2);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(got, [
+      [false, true],
+      [false, true],
+    ]);
+  });
+
+  test("播放时使用登录账号：没收到通知的副窗口来等指令时开关不一样，马上告诉它；副窗口只改自己的，不写存储",
+      () async {
+    var storage = MemoryStorage.install();
+    // 快照是开着的时候复制的，之后主窗口关了
+    PlayLogin.enabled = false;
+    var host = WindowHost(AppWindowChangeSink(), WindowSetRecorder());
+    await host.server.start();
+    var l = MainWindowLink(
+      port: host.server.port,
+      token: host.server.addPeer(),
+    );
+    addTearDown(() async {
+      l.dispose();
+      host.dispose();
+      PlayLogin.enabled = true;
+      Get.reset();
+      await host.server.close();
+    });
+    // 副窗口这边的开关（它自己的一份）
+    var mine = true;
+    var got = <bool>[];
+    unawaited(l.watch(
+      onClose: () {},
+      playLoginNow: () => mine,
+      onPlayLogin: (value) {
+        mine = value;
+        got.add(value);
+      },
+    ));
+    await _until(() => got.length == 1);
+    expect(mine, isFalse);
+    // 一样了：不再通知
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(got, [false]);
+
+    // 副窗口收到通知时：只改这个窗口的开关和核心库的那一份，不写存储
+    PlayLogin.enabled = true;
+    var settings = AppSettingsController();
+    settings.followPlayWithLogin(false);
+    expect(settings.playWithLogin.value, isFalse);
+    expect(PlayLogin.enabled, isFalse);
+    expect(
+      storage.values.containsKey(LocalStorageService.kPlayWithLogin),
+      isFalse,
+    );
+  });
+
   group("副窗口跟着主窗口最小化", () {
     late _FakeShow window;
     late MinimizeFollower follower;
@@ -1423,6 +1520,33 @@ void main() {
       expect(recorder.last.value!.windows.map((e) => e.slot), [1]);
       first.exit();
       await _until(() => MultiWindow.openCount.value == 0);
+    });
+
+    test("主窗口退出（ExitGuard 里的任务）：下次启动问开着的这一组和主窗口的直播间", () async {
+      ExitGuard.reset();
+      addTearDown(ExitGuard.reset);
+      const main = WindowRoom(siteId: "douyu", roomId: "9");
+      var recorder =
+          WindowSetRecorder(mainRoom: () => main, saveDelay: Duration.zero);
+      var h = host(recorder);
+      var result = (await h.restore(WindowSet(
+        [
+          const WindowEntry(
+              slot: 1, room: room1, bounds: Rect.fromLTWH(10, 10, 800, 450)),
+        ],
+        time: DateTime(2026, 11, 23),
+      )))!;
+      expect(result.opened, 1);
+      recorder.mainRoomChanged();
+      var closing = ExitGuard.runBeforeClose();
+      await _until(() => recorder.closing.isNotEmpty);
+      processes[0].exit();
+      await closing;
+      await _until(() => MultiWindow.openCount.value == 0);
+      var startup = WindowSet.decode(
+          storage.values[WindowSetRecorder.kSession] as String?)!;
+      expect(startup.windows.map((e) => e.slot), [1]);
+      expect(startup.mainRoom, main);
     });
   });
 }

@@ -15,10 +15,12 @@ import 'package:simple_live_tv_app/app/utils.dart';
 import 'package:simple_live_tv_app/models/db/follow_user.dart';
 import 'package:simple_live_tv_app/models/db/history.dart';
 import 'package:simple_live_tv_app/modules/live_room/player/player_controller.dart';
+import 'package:simple_live_tv_app/modules/live_room/room_play_flow.dart';
 import 'package:simple_live_tv_app/services/db_service.dart';
 import 'package:simple_live_tv_app/services/follow_user_service.dart';
 
-class LiveRoomController extends PlayerController with WidgetsBindingObserver {
+class LiveRoomController extends PlayerController
+    with WidgetsBindingObserver, RoomPlayFlow {
   final Site pSite;
   final String pRoomId;
   late LiveDanmaku liveDanmaku;
@@ -32,30 +34,14 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   }
   final FocusNode focusNode = FocusNode();
   late Rx<Site> rxSite;
+  @override
   Site get site => rxSite.value;
   late Rx<String> rxRoomId;
+  @override
   String get roomId => rxRoomId.value;
 
-  Rx<LiveRoomDetail?> detail = Rx<LiveRoomDetail?>(null);
   var online = 0.obs;
   var followed = false.obs;
-  var liveStatus = false.obs;
-
-  /// 清晰度数据
-  RxList<LivePlayQuality> qualites = RxList<LivePlayQuality>();
-
-  /// 当前清晰度
-  var currentQuality = -1;
-  var currentQualityInfo = "".obs;
-
-  /// 线路数据
-  RxList<String> playUrls = RxList<String>();
-
-  Map<String, String>? playHeaders;
-
-  /// 当前线路
-  var currentLineIndex = -1;
-  var currentLineInfo = "".obs;
 
   /// 是否处于后台
   var isBackground = false;
@@ -81,6 +67,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     initTimer();
     showDanmakuState.value = AppSettingsController.instance.danmuEnable.value;
     followed.value = DBService.instance.getFollowExist("${site.id}_$roomId");
+    // 播出画面后断流重连的次数重新计
+    ever(width, (int w) {
+      if (w > 0) {
+        playbackStarted();
+      }
+    });
 
     loadData();
 
@@ -140,86 +132,39 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
   }
 
-  /// 加载直播间信息
-  void loadData() async {
-    try {
+  // 读信息、取清晰度和地址见 RoomPlayFlow
+
+  @override
+  int get qualityLevel => AppSettingsController.instance.qualityLevel.value;
+
+  @override
+  void toast(String text) {
+    SmartDialog.showToast(text);
+  }
+
+  @override
+  void setLoading(bool loading) {
+    if (loading) {
       SmartDialog.showLoading(msg: "");
-      pageLoadding.value = true;
-      detail.value = await site.liveSite.getRoomDetail(roomId: roomId);
-
-      addHistory();
-      online.value = detail.value!.online;
-      liveStatus.value = detail.value!.status || detail.value!.isRecord;
-      if (liveStatus.value) {
-        getPlayQualites();
-      }
-      if (detail.value!.isRecord) {
-        SmartDialog.showToast("当前主播未开播，正在轮播录像");
-      }
-
-      initDanmau();
-      liveDanmaku.start(detail.value?.danmakuData);
-    } catch (e) {
-      SmartDialog.showToast(e.toString());
-    } finally {
+    } else {
       SmartDialog.dismiss(status: SmartStatus.loading);
-      pageLoadding.value = false;
     }
+    pageLoadding.value = loading;
   }
 
-  /// 初始化播放器
-  void getPlayQualites() async {
-    qualites.clear();
-    currentQuality = -1;
-    try {
-      var playQualites =
-          await site.liveSite.getPlayQualites(detail: detail.value!);
-
-      if (playQualites.isEmpty) {
-        SmartDialog.showToast("无法读取播放清晰度");
-        return;
-      }
-      qualites.value = playQualites;
-      var qualityLevel = AppSettingsController.instance.qualityLevel.value;
-      if (qualityLevel == 2) {
-        //最高
-        currentQuality = 0;
-      } else if (qualityLevel == 0) {
-        //最低
-        currentQuality = playQualites.length - 1;
-      } else {
-        //中间值
-        int middle = (playQualites.length / 2).floor();
-        currentQuality = middle;
-      }
-
-      getPlayUrl();
-    } catch (e) {
-      Log.logPrint(e);
-      SmartDialog.showToast("无法读取播放清晰度");
+  @override
+  void onRoomLoaded(LiveRoomDetail room) {
+    addHistory();
+    online.value = room.online;
+    if (room.isRecord) {
+      SmartDialog.showToast("当前主播未开播，正在轮播录像");
     }
+
+    initDanmau();
+    liveDanmaku.start(room.danmakuData);
   }
 
-  void getPlayUrl() async {
-    playUrls.clear();
-    currentQualityInfo.value = qualites[currentQuality].quality;
-    currentLineInfo.value = "";
-    currentLineIndex = -1;
-    var playUrl = await site.liveSite
-        .getPlayUrls(detail: detail.value!, quality: qualites[currentQuality]);
-    if (playUrl.urls.isEmpty) {
-      SmartDialog.showToast("无法读取播放地址");
-      return;
-    }
-    playUrls.value = playUrl.urls;
-    playHeaders = playUrl.headers;
-    currentLineIndex = 0;
-    currentLineInfo.value = "线路${currentLineIndex + 1}";
-    //重置错误次数
-    mediaErrorRetryCount = 0;
-    setPlayer();
-  }
-
+  @override
   void changePlayLine(int index) {
     currentLineIndex = index;
     //重置错误次数
@@ -228,22 +173,37 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   }
 
   void setPlayer() async {
+    // 没有这条线路（还没取到地址）：不播
+    if (currentLineIndex < 0 || currentLineIndex >= playUrls.length) {
+      return;
+    }
+    var url = playUrls[currentLineIndex];
+    var headers = playHeaders;
+    var generation = roomGeneration;
     currentLineInfo.value = "线路${currentLineIndex + 1}";
     errorMsg.value = "";
     // 初始化播放器并设置 ao 参数
     await initializePlayer();
+    // 等的时候换了直播间：不播上一个直播间的地址
+    if (isClosed || generation != roomGeneration) {
+      return;
+    }
     player.open(
       Media(
-        playUrls[currentLineIndex],
-        httpHeaders: playHeaders,
+        url,
+        httpHeaders: headers,
       ),
     );
 
-    Log.d("播放链接\r\n：${playUrls[currentLineIndex]}");
+    Log.d("播放链接\r\n：$url");
   }
 
   @override
   void mediaEnd() async {
+    // 还没有地址（换了直播间）：不用重试
+    if (playUrls.isEmpty) {
+      return;
+    }
     if (mediaErrorRetryCount < 2) {
       Log.d("播放结束，尝试第${mediaErrorRetryCount + 1}次刷新");
       if (mediaErrorRetryCount == 1) {
@@ -257,9 +217,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
 
     Log.d("播放结束");
-    // 遍历线路，如果全部链接都断开就是直播结束了
+    // 线路都断开了：重新读取地址再播，已下播或几次都没成功时显示未开播
     if (playUrls.length - 1 == currentLineIndex) {
-      liveStatus.value = false;
+      recoverPlayback(() => liveStatus.value = false);
     } else {
       changePlayLine(currentLineIndex + 1);
 
@@ -270,6 +230,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   int mediaErrorRetryCount = 0;
   @override
   void mediaError(String error) async {
+    if (playUrls.isEmpty) {
+      return;
+    }
     if (mediaErrorRetryCount < 2) {
       Log.d("播放失败，尝试第${mediaErrorRetryCount + 1}次刷新");
       if (mediaErrorRetryCount == 1) {
@@ -282,9 +245,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       return;
     }
 
+    // 线路都失败了：重新读取地址再播，几次都没成功时提示播放失败
     if (playUrls.length - 1 == currentLineIndex) {
-      errorMsg.value = "播放失败";
-      SmartDialog.showToast("播放失败:$error");
+      recoverPlayback(() {
+        errorMsg.value = "播放失败";
+        SmartDialog.showToast("播放失败:$error");
+      });
     } else {
       //currentLineIndex += 1;
       //setPlayer();
@@ -356,6 +322,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       return;
     }
 
+    // 上一个直播间没读完的结果作废，信息、清晰度、线路和名字清掉
+    beginRoom();
+    // 停播放器、读新信息时不显示未开播
+    pageLoadding.value = true;
     rxSite.value = site;
     rxRoomId.value = roomId;
 

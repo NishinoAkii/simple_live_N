@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.27.8 (12708)
+
+### New
+
+- "Use logged-in account for playback" switch under Quality in Room settings, on by default. When it is off, qualities and stream URLs are requested as a guest.
+- Douyu: quality and stream requests include the login information, so that the qualities available to logged-in users can be obtained ([#3](https://github.com/NishinoAkii/simple_live_N/issues/3))
+- Huya login, to obtain the qualities available to logged-in users.
+- When a platform provides a different quality from the one selected, the quality button shows the quality actually playing and a quality notice appears in the chat.
+- YouTube live supports 1440p and 4K (VP9). On computers they are selected automatically when "Default quality" is "Highest"; on phones, tablets and TV they must be selected manually. iOS system Picture in Picture does not support VP9, so it plays the highest H.264 quality instead.
+- "Update all" in Live source subscriptions checks every subscription and updates the live sources that have a new version.
+- Qualities on Twitch, Kick and YouTube are sorted by resolution and frame rate. On Twitch, a notice appears in the chat when the selected quality requires a login or a subscription.
+
+### Fixed
+
+- After a failed switch, repeated switches or a switch during reconnection, the displayed quality name could differ from the actual picture.
+- "Default quality" could select "Audio only".
+- Bilibili: after startup, streams were requested as a guest until the account check had finished, and a risk-control response during the account check was mistaken for an expired login and logged the account out.
+- iOS system Picture in Picture did not work on Douyu with 蓝光4M selected.
+- After "Debug mode" was turned on, stream-related logs were not recorded until the app was restarted.
+- On computers, requests to Kick placed the login token in command-line arguments.
+- With "Use HTTPS links" on, local relay addresses (such as YouTube's) were also changed to https, which prevented playback.
+- With several windows open, saving a live source's cookies and data in one window could overwrite what another window had just written, which could cause the login of a live source to be lost.
+- Bilibili live streams could freeze after playing for some time and did not recover. The player now reconnects automatically when the picture has stopped for 20 seconds without buffering.
+- After quitting on a computer with no extra windows open, the next start still offered to open an earlier group of extra windows. It now offers to open the room that was being watched when the app was closed, and shows no prompt if that room had already been left. The setting has been renamed "Reopen last room at startup".
+
 ## 1.27.7 (12707)
 
 ### New

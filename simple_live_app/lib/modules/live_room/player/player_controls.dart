@@ -634,7 +634,7 @@ Widget buildFullBottomBar(
           },
           child: Obx(
             () => Text(
-              controller.currentQualityInfo.value.t,
+              controller.qualityLabel,
               style: const TextStyle(color: Colors.white, fontSize: 15),
             ),
           ),
@@ -789,7 +789,7 @@ Widget buildBottomBar(
             },
             child: Obx(
               () => Text(
-                controller.currentQualityInfo.value.t,
+                controller.qualityLabel,
                 style: const TextStyle(color: Colors.white, fontSize: 15),
               ),
             ),
@@ -950,7 +950,7 @@ void showLinesInfo(LiveRoomController controller) {
                   padding: AppStyle.edgeInsetsH4,
                   margin: AppStyle.edgeInsetsL8,
                   child: Text(
-                    controller.playUrls[i].contains(".flv") ? "FLV" : "HLS",
+                    StreamTuning.lineKind(controller.playUrls[i]),
                     style: const TextStyle(
                       fontSize: 12,
                     ),
@@ -992,12 +992,17 @@ void showQualitesInfo(LiveRoomController controller) {
       itemCount: controller.qualites.length,
       itemBuilder: (_, i) {
         var item = controller.qualites[i];
+        // 高亮的是选的那一档；平台给了别的一档时，在那一档下面注明“正在播放”
+        var note = controller.qualityRowNote(i);
         return ListTile(
           selected: controller.currentQuality == i,
           title: Text(
-            item.quality.t,
+            qualityName(item.quality),
             style: const TextStyle(fontSize: 14),
           ),
+          subtitle: note == null
+              ? null
+              : Text(note, style: const TextStyle(fontSize: 12)),
           minLeadingWidth: 16,
           onTap: () {
             Utils.hideRightDialog();

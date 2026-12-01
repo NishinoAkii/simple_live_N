@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/controller/danmaku_filter_settings.dart';
 import 'package:simple_live_app/app/log.dart';
+import 'package:simple_live_app/app/multi_window/multi_window.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
+import 'package:simple_live_core/simple_live_core.dart' show CoreLog, PlayLogin;
 
 /// 弹幕显示在哪里：非全屏、全屏、小窗（画中画）
 enum DanmakuViewMode { normal, fullscreen, pip }
@@ -106,6 +109,9 @@ class AppSettingsController extends GetxController
         .getValue(LocalStorageService.kQualityLevel, 1);
     qualityLevelCellular.value = LocalStorageService.instance
         .getValue(LocalStorageService.kQualityLevelCellular, 1);
+    playWithLogin.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kPlayWithLogin, true);
+    PlayLogin.enabled = playWithLogin.value;
 
     autoExitEnable.value = LocalStorageService.instance
         .getValue(LocalStorageService.kAutoExitEnable, false);
@@ -1248,7 +1254,13 @@ class AppSettingsController extends GetxController
   void setLogEnable(bool e) {
     logEnable.value = e;
     LocalStorageService.instance.setValue(LocalStorageService.kLogEnable, e);
+    // 核心库的日志（取流、请求）马上跟着开关，不用等下次启动
+    CoreLog.enableLog = coreLogOn(e);
   }
+
+  /// 核心库的日志开不开：调试版一直开着，正式版跟着“调试模式”
+  static bool coreLogOn(bool logEnable, {bool release = kReleaseMode}) =>
+      !release || logEnable;
 
   var customPlayerOutput = false.obs;
   void setCustomPlayerOutput(bool e) {
@@ -1345,6 +1357,24 @@ class AppSettingsController extends GetxController
     playerForceHttps.value = e;
     LocalStorageService.instance
         .setValue(LocalStorageService.kPlayerForceHttps, e);
+  }
+
+  /// 播放时使用登录账号：取清晰度、播放地址时带上登录（核心库的 [PlayLogin]）。
+  /// 关掉以后各平台按游客取，账号关注等其他功能照常使用登录。下次取地址时生效
+  var playWithLogin = true.obs;
+  void setPlayWithLogin(bool e) {
+    playWithLogin.value = e;
+    PlayLogin.enabled = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kPlayWithLogin, e);
+    // 多开：开着的副窗口跟着变
+    MultiWindow.playLoginChanged(e);
+  }
+
+  /// 主窗口里改了开关（多开的副窗口收到通知时调用）：只改这个窗口的，不写存储
+  void followPlayWithLogin(bool e) {
+    playWithLogin.value = e;
+    PlayLogin.enabled = e;
   }
 }
 

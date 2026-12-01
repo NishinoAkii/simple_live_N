@@ -451,14 +451,14 @@ class LiveSourceSettingsPage extends GetView<LiveSourceSettingsController> {
                 : (updates.isEmpty ? null : "{updatesCount} 个可更新".tf({"updatesCount": updates.length})),
             onTap: controller.checkUpdates,
           ),
-          if (updates.isNotEmpty) ...[
-            AppStyle.divider,
-            SettingsAction(
-              title: "全部更新".t,
-              subtitle: updates.map((e) => "${e.name} ${e.version}").join("、".t),
-              onTap: controller.updateAll,
-            ),
-          ],
+          AppStyle.divider,
+          SettingsAction(
+            title: "全部更新".t,
+            subtitle: updates.isEmpty
+                ? "检查订阅并更新所有有新版本的直播源".t
+                : updates.map((e) => "${e.name} ${e.version}").join("、".t),
+            onTap: controller.updateAll,
+          ),
           AppStyle.divider,
           SettingsSwitch(
             value: controller.service.autoCheck.value,

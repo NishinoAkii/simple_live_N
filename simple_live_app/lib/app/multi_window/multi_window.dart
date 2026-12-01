@@ -10,6 +10,7 @@ import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:simple_live_app/app/constant.dart';
+import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/event_bus.dart';
 import 'package:simple_live_app/app/exit_guard.dart';
 import 'package:simple_live_app/app/log.dart';
@@ -32,6 +33,7 @@ import 'package:simple_live_app/app/window_pin.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_core/simple_live_core.dart' show PlayLogin;
 import 'package:window_manager/window_manager.dart';
 
 /// 副窗口里不启动的后台功能
@@ -341,6 +343,9 @@ class MultiWindow {
           onPin: (value) => unawaited(WindowPin.instance.set(value)),
           // 主窗口最小化、又出来了：跟着
           onMinimize: follower.follow,
+          // “播放时使用登录账号”在主窗口的设置里改：这个窗口跟着变
+          onPlayLogin: AppSettingsController.instance.followPlayWithLogin,
+          playLoginNow: () => PlayLogin.enabled,
         ));
       }
     }));
@@ -692,6 +697,14 @@ class MultiWindow {
   static WindowHost get host =>
       _host ??= WindowHost(AppWindowChangeSink(), recorder);
 
+  /// 测试里换成自己的
+  @visibleForTesting
+  static set debugHost(WindowHost? value) => _host = value;
+
+  /// “播放时使用登录账号”改了：开着的副窗口跟着变。副窗口是单独的进程，
+  /// 各有一份开关（核心库的 PlayLogin），不通知的话要到重开才生效
+  static void playLoginChanged(bool on) => _host?.server.setPlayLogin(on);
+
   /// 在新窗口里打开这个直播间。[title]、[userName] 只是先记着显示用，
   /// 副窗口读到直播间信息后会换成新的
   static Future<bool> openRoom(Site site, String roomId,
@@ -722,6 +735,17 @@ class MultiWindow {
   static WindowSet? get restorableSet {
     var set = recorder.last.value;
     return canOpen && set != null && !set.isEmpty ? set : null;
+  }
+
+  /// 启动时问的（[WindowSetRecorder.startup]）：电脑上的主窗口才有
+  static WindowSet? get startupSet => canOpen ? recorder.startup.value : null;
+
+  /// 打开 [set] 里的多开窗口（启动时问的那一组），和 [restoreLast] 一样放回上次的位置
+  static Future<RestoreResult?> restoreSet(WindowSet set) async {
+    if (!canOpen || set.isEmpty) {
+      return null;
+    }
+    return host.restore(set);
   }
 
   /// 打开上次的一组：放回上次的位置，已经开着的直播间跳过，不超过同时开的上限。
@@ -958,6 +982,7 @@ class WindowHost {
     this.mainSettle = const Duration(milliseconds: 3500),
   }) : server = WindowServer(sink) {
     server.onReport = _onReport;
+    server.playLoginNow = () => PlayLogin.enabled;
     // 主窗口置顶、取消置顶：开着的副窗口都跟着变；主窗口的也记在开着的这一组里
     _pinWorker = ever<bool>(WindowPin.instance.pinned, (value) {
       server.setPin(value);
@@ -1374,6 +1399,7 @@ class WindowHost {
 
   Future<void> _closeOnExit() async {
     _exiting = true;
+    recorder.exiting();
     await closeAll();
   }
 

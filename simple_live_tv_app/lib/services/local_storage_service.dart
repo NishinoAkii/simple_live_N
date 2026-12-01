@@ -123,6 +123,20 @@ class LocalStorageService extends GetxService {
   /// 开启多线程更新关注
   static const String kUpdateFollowThreadCount = "UpdateFollowThreadCount";
 
+  /// 播放时使用登录账号（取清晰度、播放地址时带登录），默认开
+  static const String kPlayWithLogin = "PlayWithLogin";
+
+  /// 日志里只写长度、不写内容的键（登录 Cookie）
+  static const Set<String> kSecretKeys = {kBilibiliCookie};
+
+  /// 写进日志的值：登录凭据只写长度
+  static String logValue(dynamic key, Object? value) {
+    if (kSecretKeys.contains(key)) {
+      return "（已隐藏，${value?.toString().length ?? 0} 个字符）";
+    }
+    return "$value";
+  }
+
   late Box settingsBox;
   late Box<String> shieldBox;
 
@@ -138,7 +152,7 @@ class LocalStorageService extends GetxService {
   T getValue<T>(dynamic key, T defaultValue) {
     try {
       var value = settingsBox.get(key, defaultValue: defaultValue) as T;
-      Log.d("Get LocalStorage：$key\r\n$value");
+      Log.d("Get LocalStorage：$key\r\n${logValue(key, value)}");
       return value;
     } catch (e) {
       Log.logPrint(e);
@@ -147,7 +161,7 @@ class LocalStorageService extends GetxService {
   }
 
   Future setValue<T>(dynamic key, T value) async {
-    Log.d("Set LocalStorage：$key\r\n$value");
+    Log.d("Set LocalStorage：$key\r\n${logValue(key, value)}");
     return await settingsBox.put(key, value);
   }
 

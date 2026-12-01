@@ -13,6 +13,17 @@ import 'package:simple_live_app/widgets/settings/settings_switch.dart';
 import 'package:simple_live_app/widgets/site_logo.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 
+/// 平台那一行的登录状态。登录了而拿不到账号名时，名字是“已登录”（斗鱼等）或者还是
+/// “未登录”（哔哩哔哩的账号信息没读到）：只写“已登录”，不重复，也不写成“已登录：未登录”
+String accountLoginLine(bool logined, String name) {
+  if (!logined) {
+    return "未登录，请先在账号管理里登录".t;
+  }
+  return name.isEmpty || name == "已登录" || name == "未登录"
+      ? "已登录".t
+      : "已登录：{name}".tf({"name": name});
+}
+
 /// 账号关注：从账号导入、与账号同步、在 App 里关注/取关时同步到账号
 class AccountFollowPage extends GetView<AccountFollowController> {
   const AccountFollowPage({Key? key}) : super(key: key);
@@ -64,13 +75,8 @@ class AccountFollowPage extends GetView<AccountFollowController> {
       () => ListTile(
         leading: SiteLogo(site, width: 32),
         title: Text(platform.name),
-        // 斗鱼等拿不到账号名时名字就是“已登录”，不要重复
         subtitle: Text(
-          !account.logined.value
-              ? "未登录，请先在账号管理里登录".t
-              : account.name.value.isEmpty || account.name.value == "已登录"
-                  ? "已登录".t
-                  : "已登录：{name}".tf({"name": account.name.value}),
+          accountLoginLine(account.logined.value, account.name.value),
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_tv_app/services/local_storage_service.dart';
 
 import 'package:get/get.dart';
@@ -49,6 +50,11 @@ class AppSettingsController extends GetxController {
         .getValue(LocalStorageService.kQualityLevel, 1);
     qualityLevelCellular.value = LocalStorageService.instance
         .getValue(LocalStorageService.kQualityLevelCellular, 1);
+
+    // 启动时（打开第一个直播间之前）交给核心库
+    playWithLogin.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kPlayWithLogin, true);
+    PlayLogin.enabled = playWithLogin.value;
 
     autoExitEnable.value = LocalStorageService.instance
         .getValue(LocalStorageService.kAutoExitEnable, false);
@@ -182,6 +188,15 @@ class AppSettingsController extends GetxController {
     qualityLevelCellular.value = level;
     LocalStorageService.instance
         .setValue(LocalStorageService.kQualityLevelCellular, level);
+  }
+
+  /// 播放时使用登录账号：关闭时取清晰度、播放地址按游客，见 [PlayLogin]
+  var playWithLogin = true.obs;
+  void setPlayWithLogin(bool e) {
+    playWithLogin.value = e;
+    PlayLogin.enabled = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kPlayWithLogin, e);
   }
 
   var autoExitEnable = false.obs;

@@ -105,6 +105,16 @@ class _ScriptHost {
   /// 主 isolate 交来的内置平台帐号（只在内存里，从不放进脚本引擎）
   LiveSourceAccountAuth? _account;
 
+  /// 脚本声明的 login：Cookie 罐里可能有这个源自己的登录
+  LiveSourceLogin? _login;
+
+  /// 修正只替换 kLiveSourcePlayFunctions：它的请求都是取清晰度、播放地址的
+  bool _playOnly = false;
+
+  /// 设置“播放时使用登录账号”。这个 isolate 的 PlayLogin 是另一份静态变量，
+  /// 值由主 isolate 随每个请求带来（"pl"）
+  bool _playLogin = true;
+
   final Map<int, Timer> _timers = {};
   final Map<int, int> _timerSession = {};
   final Map<int, _HostSession> _sessions = {};
@@ -115,18 +125,22 @@ class _ScriptHost {
 
   HttpClient? _http;
   late final LiveSourceCookieJar _cookies;
-  late final _JsonStore _storage;
+
+  /// 游客的 Cookie 罐（只在内存里）：按游客发、而本来会带登录的请求读、存这里，
+  /// 登录的罐不带、不改
+  final LiveSourceCookieJar _guestCookies = LiveSourceCookieJar(null);
+  late final LiveSourceJsonStore _storage;
 
   /// 用户在 App 里改的设置项（settings.json），脚本只能读
-  late final _JsonStore _settings;
+  late final LiveSourceJsonStore _settings;
 
   _ScriptHost(this.config) {
     var dir = config.dataDirectory;
     _cookies = LiveSourceCookieJar(
       File("$dir${Platform.pathSeparator}cookies.json"),
     );
-    _storage = _JsonStore(File("$dir${Platform.pathSeparator}storage.json"));
-    _settings = _JsonStore(File("$dir${Platform.pathSeparator}settings.json"));
+    _storage = LiveSourceJsonStore(File("$dir${Platform.pathSeparator}storage.json"));
+    _settings = LiveSourceJsonStore(File("$dir${Platform.pathSeparator}settings.json"));
   }
 
   Map<String, dynamic> get _settingValues =>
@@ -185,6 +199,13 @@ class _ScriptHost {
       _settingSchema = meta.settings;
       _overrides = meta.overrides;
       _useAccount = meta.overrides != null && meta.useAccount;
+      _login = meta.login;
+      var functions = meta.overrides == null
+          ? const <String>[]
+          : kLiveSourceOverridableFunctions.where(meta.capabilities.contains);
+      _playOnly =
+          functions.isNotEmpty &&
+          functions.every(kLiveSourcePlayFunctions.contains);
       _loaded = true;
       _pushSettings();
       // 构造函数里可能已经发出了请求、定时器
@@ -212,12 +233,20 @@ class _ScriptHost {
       _result(id, false, error: "直播源没有加载".t);
       return;
     }
+    _syncPlayLogin(message["pl"]);
     try {
       _onCall(op, id, message);
     } catch (e) {
       // 比如参数不能转成 JSON
       _result(id, false, error: "调用失败：{e}".tf({"e": e}));
     }
+  }
+
+  /// 开关变了：先告诉脚本（App.playLogin），再处理这次调用
+  void _syncPlayLogin(dynamic value) {
+    if (value is! bool || value == _playLogin) return;
+    _playLogin = value;
+    _send({"t": "playLogin", "on": value});
   }
 
   void _onCall(dynamic op, int id, Map message) {
@@ -269,9 +298,14 @@ class _ScriptHost {
         break;
       case "setAccount":
         // 没有声明 useAccount 的脚本收不到
+        var had = _account != null;
         _account = _useAccount
             ? LiveSourceAccountAuth.fromMessage(message["auth"])
             : null;
+        // 脚本只知道有没有帐号（App.accountLoggedIn），帐号本身不进引擎
+        if (had != (_account != null)) {
+          _send({"t": "account", "on": _account != null});
+        }
         _result(id, true);
         break;
       case "getSettings":
@@ -768,6 +802,15 @@ class _ScriptHost {
     return liveSourceDomainAllowed(hosts, uri.host) ? auth : null;
   }
 
+  /// 有 login 的源现在登录着：本源的罐里发往 cookieUrl 的 Cookie 有 cookieNames 之一
+  /// （和 ScriptLiveSite.isLoggedIn 一样判断）
+  bool _ownLoggedIn() {
+    var login = _login;
+    if (login == null) return false;
+    var uri = Uri.tryParse(login.cookieUrl);
+    return uri != null && login.loggedInBy(_cookies.header(uri));
+  }
+
   /// 帐号的请求头（Cookie 另外合并）：Authorization，YouTube 每次现算 SAPISIDHASH
   static Map<String, String> _accountHeaders(LiveSourceAccountAuth auth) {
     if (auth.youTube) {
@@ -813,6 +856,14 @@ class _ScriptHost {
     );
     var follow = args["followRedirects"] != false;
     var wantBytes = args["bytes"] == true;
+    // 按游客发：脚本要了 guest，或者是取清晰度、播放地址的请求（标了 play、只替换
+    // 这几个函数的修正的全部请求）而开关关着。这时不带内置平台的帐号；本来会带登录的
+    // （有 login 的源登录着、修正发往带帐号的主机）改用游客的罐，登录的罐不带、不改。
+    // 没登录时照常用本源的罐，开关不改变请求。脚本自己写的 Cookie 头照常发
+    var guest =
+        args["guest"] == true ||
+        ((args["play"] == true || _playOnly) && !_playLogin);
+    var ownLogin = guest && _ownLoggedIn();
     var stopwatch = Stopwatch()..start();
     Duration remaining() {
       var left = timeout - stopwatch.elapsed;
@@ -827,7 +878,11 @@ class _ScriptHost {
     var redirects = 0;
     while (true) {
       // 每一跳（包括重定向后的）重新判断要不要带帐号
-      var account = _accountFor(uri);
+      var withheld = _accountFor(uri);
+      var account = guest ? null : withheld;
+      var jar = guest && (ownLogin || withheld != null)
+          ? _guestCookies
+          : _cookies;
       var accountHeaders = account == null
           ? const <String, String>{}
           : _accountHeaders(account);
@@ -853,7 +908,7 @@ class _ScriptHost {
         if (!hasUa) {
           request.headers.set("User-Agent", kLiveSourceUserAgent);
         }
-        var jarCookie = _cookies.header(uri);
+        var jarCookie = jar.header(uri);
         var cookie = account != null && account.cookie.isNotEmpty
             ? mergeAccountCookie(account.cookie, [jarCookie, userCookie])
             : [jarCookie, userCookie].where((e) => e.isNotEmpty).join("; ");
@@ -872,9 +927,10 @@ class _ScriptHost {
         request.abort();
         rethrow;
       }
-      // 带帐号的请求：平台下发（刷新）的登录 Cookie 不进脚本的 Cookie 罐
+      // 带帐号的请求：平台下发（刷新）的登录 Cookie 不进脚本的 Cookie 罐；
+      // 用游客的罐的请求：Set-Cookie 存进游客的罐（不覆盖登录，也不混进带帐号的请求）
       if (account == null) {
-        _cookies.storeResponse(
+        jar.storeResponse(
           uri,
           response.headers[HttpHeaders.setCookieHeader],
         );
@@ -1087,64 +1143,3 @@ List<int> decodeLimited(
 }
 
 /// 一个 JSON 文件里的键值对（Storage、设置项）
-class _JsonStore {
-  final File file;
-  Map<String, dynamic>? _data;
-  Timer? _saveTimer;
-
-  _JsonStore(this.file);
-
-  Map<String, dynamic> _load() {
-    if (_data != null) return _data!;
-    var data = <String, dynamic>{};
-    try {
-      if (file.existsSync()) {
-        var j = jsonDecode(file.readAsStringSync());
-        if (j is Map) data = Map<String, dynamic>.from(j);
-      }
-    } catch (_) {}
-    return _data = data;
-  }
-
-  Future<dynamic> get(dynamic key) async => _load()[key.toString()];
-
-  Map<String, dynamic> snapshot() => Map.of(_load());
-
-  void setSync(String key, dynamic value) {
-    _load()[key] = value;
-    _schedule();
-  }
-
-  void removeSync(String key) {
-    _load().remove(key);
-    _schedule();
-  }
-
-  Future<void> set(dynamic key, dynamic value) async {
-    _load()[key.toString()] = value;
-    _schedule();
-  }
-
-  Future<void> remove(dynamic key) async {
-    _load().remove(key.toString());
-    _schedule();
-  }
-
-  void _schedule() {
-    _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 300), () {
-      unawaited(flush());
-    });
-  }
-
-  Future<void> flush() async {
-    _saveTimer?.cancel();
-    _saveTimer = null;
-    var data = _data;
-    if (data == null) return;
-    try {
-      await file.parent.create(recursive: true);
-      await writeFileAtomic(file, jsonEncode(data));
-    } catch (_) {}
-  }
-}

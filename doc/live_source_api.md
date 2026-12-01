@@ -31,8 +31,8 @@ class AcFunLive extends LiveSource {
   async resolve(input) { return "房间号" /* 或 { roomId }，认不出时 null */ }
   async room(roomId) { return /* RoomDetail */ }
   async liveStatus(roomId) { return true /* 或 false */ }
-  async qualities(room /* RoomDetail */) { return [{ name: "原画", data: /* 任意 JSON */, sort? }] }
-  async playUrls(room, quality) { return { urls: ["https://…flv"], headers: { referer: "…" } } }
+  async qualities(room /* RoomDetail */) { return [{ name: "原画", data: /* 任意 JSON */, sort?, audioOnly? }] }
+  async playUrls(room, quality) { return { urls: ["https://…flv"], headers: { referer: "…" }, servedQuality?, servedNote? } }
   async avPlayerUrls(room, quality) { return { urls: ["https://…m3u8"], headers } /* 或 null */ }
   async superChats(roomId) { return [/* SuperChat */] }
   danmaku = { async start(room, session) { … }, async stop(session) { … } }
@@ -57,7 +57,21 @@ class AcFunLive extends LiveSource {
 - 分类要 `categories` 和 `categoryRooms` 都实现才显示。
 - 没有 `liveStatus` 时，App 调用 `room(roomId)` 读 `live`。
 - `playUrls` / `avPlayerUrls` 也可以直接返回地址数组（没有请求头时）。
-- `qualities` 的 `sort` 可选，不写时为序号；第一个是默认清晰度。
+- `qualities`：一项是一档清晰度，**从高到低排**（第一个最清晰）。App 按设置选：“最高”选第一个，
+  “最低”选最后一个有画面的，“中”（默认）选中间那个。所以最后一项要能放出画面；只有声音的一档
+  标上 `audioOnly: true`（§7），App 自动选的时候跳过它。
+  - 不要把线路、CDN 当成清晰度列出来：同一档的几个地址放进 `playUrls` 的 `urls`。
+    例外：平台只有几条线路、没有画质档时，可以把线路列成清晰度（首选的放第一个），这时 App 的
+    “最高 / 中 / 最低”选的是线路。订阅仓库里的 88直播（`zhibo88.live.js`）就是这样。
+  - 每一项都要有 `name`。有名字的项时，`name` 为空的项丢掉；全都没有名字时 App 按位置起名
+    （只有一项为“默认”，否则“清晰度 1”“清晰度 2”…），照样能放。重名的 App 在后面加“（2）”“（3）”区分；
+    最好不重名。交回 `playUrls` / `avPlayerUrls` 的 `quality.name` 仍是脚本自己给的名字（没有名字时为空字符串）。
+  - `sort` 可选（不写时为序号）：App 不按它排序，只原样传回 `playUrls`。
+  - 平台没给请求的那一档（没登录、没有权限……）而改给了别的时，`playUrls` 返回 `servedQuality`（§7）。
+- `qualities`、`playUrls` 拿不到数据时直接抛 `Error`，`message` 写清原因（如“主播未开播”“需要登录”），
+  App 把它显示给用户；不要只返回空数组（App 只能显示“获取不到清晰度”，说不出原因）。已知的例外：
+  订阅仓库里的 Steam 直播（`steam.live.js`）在主播没开播时 `qualities` 返回空数组。
+- 取清晰度、播放地址的请求标上 `play: true`（§7 playLogin）：用户关了“播放时使用登录账号”时 App 按游客发。
 - `searchAnchors` 应尽量包括没开播的主播（`live: false`）：App 默认的“综合”搜索把直播间和主播合在一起，
   靠它找到没开播的人（`search` 一般只有在播的）。
 - `suggest(keyword)`：输入时的搜索联想，**只给直播相关的：主播、直播间卡片**（有 `roomId`，点了直接进直播间），
@@ -113,7 +127,7 @@ class AcFunLive extends LiveSource {
 
 | 名称 | 说明 |
 |---|---|
-| `Http.request({url, method="GET", headers, body, query, contentType, responseType="text", timeout=15000, followRedirects=true})` | async。`body` 可为字符串、`Uint8Array` 或对象（对象按 `contentType` 编码：`"json"` 或 `"form"`，默认 json）。`query` 为对象（数组值会重复键）或字符串，追加到地址后。返回 `{status, headers, body, url}`，`body` 按 `responseType`：`"text"` / `"json"` / `"bytes"`（Uint8Array）；`url` 为重定向后的最终地址；`headers` 的键为小写。状态码不是 2xx 也会返回，不抛错；网络错误、超时抛错。只能访问 `domains` 里的域名（重定向的每一跳都检查）。自动带上并保存本源的 Cookie。 |
+| `Http.request({url, method="GET", headers, body, query, contentType, responseType="text", timeout=15000, followRedirects=true})` | async。`body` 可为字符串、`Uint8Array` 或对象（对象按 `contentType` 编码：`"json"` 或 `"form"`，默认 json）。`query` 为对象（数组值会重复键）或字符串，追加到地址后。返回 `{status, headers, body, url}`，`body` 按 `responseType`：`"text"` / `"json"` / `"bytes"`（Uint8Array）；`url` 为重定向后的最终地址；`headers` 的键为小写。状态码不是 2xx 也会返回，不抛错；网络错误、超时抛错。只能访问 `domains` 里的域名（重定向的每一跳都检查）。自动带上并保存本源的 Cookie。另有 `play: true`（取清晰度、播放地址的请求，`App.playLogin` 为 false 时按游客发）、`guest: true`（总按游客发），见 §7 playLogin。 |
 | | `responseType: "json"` 时：2xx 但内容不是 JSON 会抛错；非 2xx 时 `body` 为 null。两种情况原文都在 `text` 里。没写 `User-Agent` 时默认用桌面版 Chrome 的 UA。gzip / deflate / br 压缩的响应自动解压。响应最大 32 MB。 |
 | `Http.get(url, opts)` / `Http.post(url, body, opts)` | 上面的简写 |
 | `Http.getCookies(url)` / `Http.setCookies(url, "a=1; b=2")` | async，本源的 Cookie 罐；`getCookies` 返回发往该地址的 Cookie 字符串（`"a=1; b=2"`），`setCookies` 写入该主机、路径 `/` 的 Cookie |
@@ -130,6 +144,8 @@ class AcFunLive extends LiveSource {
 | `randomId(len)`、`uuid()` | 工具（`randomId` 默认 16 位字母数字，`uuid` 为 v4） |
 | `TextEncoder` / `TextDecoder`、`atob` / `btoa`、`crypto.getRandomValues` / `crypto.randomUUID` | 常用的浏览器 API（TextDecoder 只支持 UTF-8） |
 | `App.features` | 只读字符串数组：App 支持的可选功能（§7）。旧版 App 没有这个字段，用 `Array.isArray(App.features) && App.features.includes("login")` 判断 |
+| `App.playLogin` | 只读：设置里的“播放时使用登录账号”开着为 true，关着为 false；旧版 App 为 undefined（§7 playLogin） |
+| `App.accountLoggedIn` | 只读：`useAccount` 修正拿到了内置平台的帐号时为 true，其他情况为 false；旧版 App 为 undefined（§7 playLogin） |
 
 ## 3. 弹幕会话
 
@@ -308,7 +324,8 @@ async account() { return { loggedIn: true, userName: "名字", avatar: "https://
 - App 在“账号管理”和直播源设置里给这个源显示“登录”：有系统 WebView 的平台在 App 里打开 `url`，
   出现 `cookieNames` 里的 Cookie 后，把 `cookieUrl` 下的**全部** Cookie 写进这个源自己的 Cookie 罐（和 `Http.setCookies` 一样，
   作用于 `cookieUrl` 的主机、路径 /）；所有平台都可以手动粘贴整段 Cookie（`a=1; b=2`）。之后脚本的 `Http` 请求和
-  WebSocket 握手都自动带上这些 Cookie。
+  WebSocket 握手都自动带上这些 Cookie（标了 `play: true` 的请求在“播放时使用登录账号”关着时不带、
+  标了 `guest: true` 的请求总不带，见下面的 playLogin）。
 - 退出登录：App 删除发往 `cookieUrl` 的全部 Cookie。
 - `account()` 可选，用来显示帐号名字；没有时 App 只按 Cookie 判断是否登录。
 - Cookie 只保存在本源的数据目录（`data/<key>/cookies.json`），App 不写日志、不同步。
@@ -383,6 +400,87 @@ settings = [
 CryptoJS 快得多；返回 Uint8Array（`Bytes.toHex(...)`）。CryptoJS 照旧可用（同步）。AES 仍用 CryptoJS（CBC / ECB；
 App 里没有可用的 GCM 实现）。protobuf 用 `Proto.decode`（返回 `{字段号: [值…]}`），Base64 / 十六进制用 `Bytes`。
 
+### audioOnly：只有声音的一档
+
+```js
+async qualities(room) {
+  const list = [{ name: "1080P", data: "1080p" }, { name: "720P", data: "720p" }]
+  if (hasFeature("audioOnly")) list.push({ name: "仅音频", data: "audio", audioOnly: true })
+  return list
+}
+```
+
+- `audioOnly: true`：这一档只有声音、没有画面。App 自动选清晰度（默认清晰度、记住的清晰度按位置找、断开后重连）
+  时不选它，用户自己点的时候照常播放。放在列表最后。
+- 旧版 App 不认识它，会当成普通的一档（“最低”会选到它）：没有这个功能时不要列出来。
+
+### servedQuality：平台实际给的清晰度
+
+平台没给请求的那一档（没登录、没有权限、这一档暂时没有）而改给了别的时，`playUrls` 告诉 App 实际给的是哪一档：
+
+```js
+return { urls, headers, servedQuality: "高清", servedNote: "登录后可观看原画" }
+```
+
+- `servedQuality`：实际给的那一档的名字，`qualities` 里有对应的一项时写得和它的 `name` 一样。给的就是请求的、
+  或者不知道给了哪一档时不写（和请求的名字相同时 App 当作没写）。App 把显示的清晰度改成它，并提示一次。
+- `servedNote`：一句话说明原因，给用户看；只和 `servedQuality` 一起用，单独写时忽略。
+  帐号登录着、只因为关了“播放时使用登录账号”而没给的，写 playLogin 一节里的那句说明（上面例子里的
+  “登录后可观看原画”只用在没登录时）。
+- 重名的清晰度 App 显示时加了序号（§1），比较时用脚本自己给的名字：和请求的那一项同名就当作没写。
+- 旧版 App 忽略这两个字段。
+
+### playLogin：播放时使用登录账号
+
+App 的设置里有“播放时使用登录账号”（默认开）。关着时，标了 `play: true` 的请求（取清晰度、取播放地址的，
+包括 iOS 系统画中画）按游客发；没标的请求，以及关注、弹幕、`account()` 等照常用登录。所以有登录的源
+（`login`、`useAccount`）要给取清晰度、播放地址的请求都标上。脚本这样配合：
+
+```js
+// 取清晰度、播放地址的请求（qualities、playUrls、avPlayerUrls 和它们为此发的请求）
+const res = await Http.get(API + "/play", { query, play: true, responseType: "json" })
+// 带登录被拒绝（登录过期之类）时，按游客再请求一次
+const again = await Http.get(API + "/play", { query, guest: true, responseType: "json" })
+```
+
+- `play: true`：开关开着时和普通请求一样；关着时按游客发（见下面）。
+- `guest: true`：不管开关，总按游客发。用在带登录的请求被拒绝之后再试一次，登录失效不影响播放。
+- 按游客发的请求：
+  - 不带内置平台的帐号（`useAccount`，§9.5）；
+  - 本来会带登录的（有 `login` 的源登录着、修正发往带帐号的主机）改用一个只在内存里的游客 Cookie 罐：
+    带上、保存的都是之前按游客发的请求拿到的 Cookie。登录的罐不带、不改：登录不会被游客的 Cookie 覆盖，
+    游客的 Cookie 也不会混进之后带登录的请求。游客的罐在这个源重新启动后清空；`Http.getCookies` /
+    `Http.setCookies` 读写的是登录的罐；
+  - 没登录时（有 `login` 的源罐里没有 `cookieNames` 里的 Cookie、修正没拿到帐号）照常用本源的罐，
+    开关不改变请求；没有 `login` 的源罐里只有游客的 Cookie，也照常；
+  - 只去掉 App 加的登录：脚本自己写的 `Cookie` 请求头照常发出。不要把登录 Cookie
+    （`Http.getCookies` 读到的）手动写进这类请求；
+  - 播放要用的 Cookie 由前面的请求下发时（如进直播间时拿到的令牌），那个请求也标 `play: true`：
+    登录着而开关关着时，没标的请求拿到的 Cookie 在登录的罐里，游客请求带不上。
+- `App.playLogin`：开关的当前值（只读，App 每次调用脚本之前更新）。
+- `App.accountLoggedIn`：只读。`useAccount` 修正拿到了内置平台的帐号（用户在 App 里登录了被替换的平台）时为 true，
+  开关关着时也一样；其他脚本总为 false（有 `login` 的源用 `Http.getCookies(login.cookieUrl)` 判断自己的登录）。
+- 登录着（有 `login` 的源：罐里有登录 Cookie；`useAccount` 修正：`App.accountLoggedIn` 为 true）而开关关着时：
+  - 判断“是否登录”决定请求参数的（如带不带 sessionid），按没登录处理；
+  - 直播需要登录观看时，报错说开关关着，不要让已经登录的用户去登录，例如
+    `throw new Error("这个直播需要登录观看，已关闭「播放时使用登录账号」")`；
+  - 平台因此没给请求的那一档时，`servedNote` 写这一句（App 按界面语言显示），不写“登录后可…”：
+    `已关闭「播放时使用登录账号」，按游客播放`；
+  - 写“带登录 / 游客”的日志时写“开关关闭”；
+  - 带登录取到的结果（播放地址、清单）有缓存时，缓存要分开关：关着时不要用开着时取到的。
+- 没登录时照常写“登录后可…”“需要登录”之类的提示。
+- 开关在函数执行中途可能变：App 在下一次调用脚本时更新 `App.playLogin`，已经在执行的函数之后发的 `play` 请求
+  按新的值发。按开关决定请求参数、日志、缓存的脚本，每次请求前读一次 `App.playLogin`：关着时标 `guest: true`
+  （之后打开也按游客发），开着时标 `play: true`；参数、日志、缓存的键都用这次读到的值。读完之后、请求发出之前
+  开关刚好被关掉时，这个请求按游客发，而脚本当作带登录（只在这一瞬间，结果偏向游客）。订阅仓库里的 Steam 直播
+  （`steam.live.js`）等主播开播时就是每次请求前重新判断。
+- 只替换 `qualities`、`playUrls`、`avPlayerUrls` 的 `useAccount` 修正（§9）：它的请求都是取清晰度、播放地址的，
+  开关关着时 App 把它的全部请求按游客发，不用标 `play`。替换了别的函数的，照上面标 `play`。
+- 为什么要脚本标：一个源的所有函数在同一个引擎里并发执行（弹幕会话和取清晰度同时进行，几个函数共用缓存和
+  进行中的请求），App 分不清一个请求是哪个函数发的。没标 `play` 的请求照常带登录，所以有登录的源都要标。
+- 旧版 App 不认识 `play`、`guest`（当作普通请求，照常带登录），`App.playLogin`、`App.accountLoggedIn` 为 undefined：
+  用 `App.playLogin === false` 判断开关关着。
+
 ### overrides：修内置平台
 
 `overrides = "bilibili"`（可选 `useAccount = true`）：这个源不是新平台，而是替换 App 自带平台的一部分函数。见 §9。
@@ -393,6 +491,13 @@ App 侧（Dart）：`ScriptLiveSite` 另有 `hasLogin`、`hasHlsRewrite`、`sett
 `LiveSourceInfo.capabilities` 含 `"login"`、`"account"`；中转为 `HlsFixRelay`
 （`ScriptLiveSite.useHlsFix = false` 可以关掉）。chat 消息的 `history` 转成 `LiveMessage.history`
 （App 的直播间收到 `history` 为 true 的聊天时只记进聊天区）。
+清晰度的 `audioOnly` 转成 `LivePlayQuality.audioOnly`，
+`playUrls` 的 `servedQuality` / `servedNote` 转成 `LivePlayUrl` 的同名字段（`servedNote` 为 `PlayLogin.offNote` 时
+换成界面语言的）。名字改过的清晰度（重名、没有名字）的 `LivePlayQuality.data` 是 `ScriptRenamedData`（记着脚本的原名）。
+开关：App 写 `PlayLogin.enabled`；后台 isolate 有自己的一份静态变量，`ScriptSourceWorker` 每个请求都带上当前的值，
+后台据此更新 `App.playLogin`、处理 `play` 请求（只替换 `kLiveSourcePlayFunctions` 的修正，后台按它自己读到的
+元数据把全部请求当 `play`）。`useAccount` 修正的帐号不管开关都交给后台；后台只把有没有帐号告诉脚本
+（`App.accountLoggedIn`）。游客的 Cookie 罐只在后台 isolate 的内存里。
 
 ## 8. 权限、签名与更新确认
 
@@ -521,20 +626,26 @@ class BilibiliPlayFix extends LiveSource {
   - `room`（内置 `room()` 的结果）：`{ roomId, title, cover, userName, userAvatar, online, live, url, introduction,
     notice, isRecord, showTime, builtIn: true }`，**没有** `data`、`danmakuData`：内置的这两个里可能有登录的 Cookie、uid
     （如 B站 的弹幕参数）。脚本要用的签名、token 自己请求。
-  - `quality`（没替换 `qualities` 时，内置的清晰度）：`{ name, data, sort, builtIn: true }`，`data` 为内置代码的格式
-    （能转成 JSON 时，如 B站 的 qn 数字），不能转的为 null。
+  - `quality`（没替换 `qualities` 时，内置的清晰度）：`{ name, data, sort, audioOnly?, builtIn: true }`。
+    `data` 为内置代码的格式（能转成 JSON 时），如 B站 的 qn 数字、斗鱼的 `{ rate, cdns }`；虎牙只给
+    `{ bitRate }`（线路里的防盗链参数、主播 uid 不给）；不能转的为 null。顺序以列表为准（从高到低）；
+    `sort` 是内置代码给的值，有的平台越大越清晰（如虎牙按列表位置），有的为 0。
 - **内置代码从不拿到脚本的数据**：
   - 替换了 `room`、没替换 `qualities` / `playUrls` / 弹幕时，App 在第一次用到时另外调用一次内置的 `room()`，
     把它的结果交给内置代码。所以内置 `room()` 也坏了时，这些要一起替换。
-  - 脚本给的清晰度只交给脚本的 `playUrls` / `avPlayerUrls`；要交给内置代码时（失败改用内置、没替换 `avPlayerUrls`）
-    按名字换成内置的清晰度（没有同名的用第一个；系统画中画换不了时改用 mpv 画中画）。
+  - 脚本给的清晰度只交给脚本的 `playUrls` / `avPlayerUrls`。脚本的 `playUrls` 失败改用内置、或者修正关掉、换了别的
+    修正时，按名字换成内置的清晰度；没有同名的按在列表里的位置换（第一个对第一个，最后一个对最后一个，中间的按比例），
+    播放地址带上实际的那一档（`servedQuality`，§7），App 据此改正显示的清晰度。
+  - 脚本给的清晰度不交给内置的 `avPlayerUrls`：修正没写 `avPlayerUrls`（或者它出错）时没有系统画中画的地址，
+    App 改用 mpv 画中画。
   - `qualities` 失败改用了内置的清晰度时，这些清晰度的播放地址也用内置的。
 - 弹幕：替换了 `danmaku` 时调用脚本的 `danmaku.start(room, session)`（`room` 同上；斗鱼的内置直播间只有 `roomId`）。
   只替换了 `room` 时弹幕照旧是内置的，参数换成内置 `room()` 的。
 
 ### 9.3 失败时改用内置
 
-每个修正有“失败时改用内置”（默认开）。脚本抛错、超时（20 秒，§2）、返回的数据格式不对时，App 写一条日志
+每个修正有“失败时改用内置”（默认开）。脚本抛错、超时（20 秒，§2）、返回的数据格式不对，以及 `qualities`
+返回空列表、`playUrls` 没有地址时，App 写一条日志
 （`[哔哩哔哩直播] 直播源修正 xxx 1.0.0 的 playUrls() 出错，改用内置：…`），这一次改用内置代码。
 弹幕第一次就没连上（还没就绪过）时换成内置弹幕，聊天区提示一句；连上过之后断开照常按退避重连（§3）。
 关掉这个设置时脚本的错误直接显示给用户（调试修正时用）。
@@ -580,6 +691,9 @@ Cookie 罐。声明 `useAccount = true`（安装时要用户确认）后，App �
   脚本自己写的被替换。
 - 重定向的每一跳重新判断：跳到白名单外的主机就不带。
 - 带了帐号的请求：响应的 Set-Cookie 不进脚本的 Cookie 罐，也不出现在 `res.headers` 里（平台刷新的登录 Cookie 脚本拿不到）。
+- “播放时使用登录账号”关着时：标了 `play: true` 的请求不加帐号；只替换 `qualities`、`playUrls`、`avPlayerUrls` 的修正
+  全部请求都不加（§7 playLogin）。标了 `guest: true` 的请求总不加。这些请求发往白名单主机时用游客的 Cookie 罐
+  （只在内存里），它们拿到的 Cookie 不会混进之后带帐号的请求。
 - 还剩下的风险，所以要用户确认：脚本能用这个帐号调用白名单主机上的接口（读帐号信息、领取高清流；B站 需要 csrf 的写操作做
   不了，因为 `bili_jct` 读不到，Twitch / Kick 的令牌能做的事更多）。平台的接口要是把请求的 Cookie 原样写进响应正文，
   脚本能看到——内置代码用到的接口没有这样的。只在需要登录才能用的功能上声明 `useAccount`。
@@ -593,8 +707,8 @@ Cookie 罐。声明 `useAccount = true`（安装时要用户确认）后，App �
   `overrideFallback` / `setOverrideFallback`、`allowUnsignedOverrides` / `setAllowUnsignedOverrides`。
 - 自带平台用 `OverridableBiliBiliSite`、`OverridableDouyuSite`……（`OverridableLiveSite` mixin）：就是原来的类
   （`is BiliBiliSite`、账号关注都不变），每个 LiveSite 函数先看 `overrideLookup`（App 用 `Sites.bindOverrides` 设成
-  `manager.activeOverride`）；`overrideAccountAuth()` 给 `useAccount` 用的帐号；`overrideResolveRoomId`、`overrideSearchAll`
-  给搜索直达、综合搜索用。
+  `manager.activeOverride`）；`overrideAccountAuth()` 给 `useAccount` 用的帐号；`overrideQualityData(data)` 给脚本的
+  内置清晰度 data（虎牙只给码率）；`overrideResolveRoomId`、`overrideSearchAll` 给搜索直达、综合搜索用。
 - `ScriptLiveSite.accountAuth`（只在声明了 `useAccount` 时生效）、`qualitiesFor` / `playUrlsFor` / `avPlayerUrlsFor`（直接传
   脚本的 room、quality）；`scriptBuiltInRoomArg`、`scriptBuiltInQualityArg`、`ScriptQualityData`（脚本给的清晰度）。
 - 测试：`ScriptWorkerSettings.accountHostsForTest` 换掉白名单（同时允许 http，本机的假服务器用），App 里永远是 null。

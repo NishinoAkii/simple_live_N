@@ -153,6 +153,9 @@ class LocalStorageService extends GetxService {
   /// 蜂窝网络下播放清晰度，0=低，1=中，2=高
   static const String kQualityLevelCellular = "QualityLevelCellular";
 
+  /// 播放时使用登录账号：取清晰度、播放地址时带上登录，默认开（核心库的 PlayLogin）
+  static const String kPlayWithLogin = "PlayWithLogin";
+
   /// 默认清晰度、数据网络清晰度选了“记住上次”；各平台上次手动选的清晰度（JSON）。
   /// 只在本机，不同步（PlayPrefs）
   static const String kQualityRemember = "QualityRemember";
@@ -269,6 +272,9 @@ class LocalStorageService extends GetxService {
   /// 斗鱼登录设备号 dy_did
   static const String kDouyuPassportDid = "DouyuPassportDid";
 
+  /// 虎牙登录 Cookie（网页登录后的整串，获取登录用户可看的清晰度用）
+  static const String kHuyaCookie = "HuyaCookie";
+
   /// Twitch OAuth 令牌
   static const String kTwitchToken = "TwitchToken";
 
@@ -313,6 +319,7 @@ class LocalStorageService extends GetxService {
     kDouyuCookie,
     kDouyuLtp0,
     kDouyuPassportDid,
+    kHuyaCookie,
     kTwitchToken,
     kTwitchLogin,
     kTwitchDisplayName,

@@ -230,6 +230,16 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                   level: controller.qualityLevelCellular,
                   setLevel: controller.setQualityLevelCellular,
                 ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsSwitch(
+                    title: "播放时使用登录账号".t,
+                    subtitle:
+                        "开启时按登录账号获取清晰度和播放地址，可观看需登录的清晰度。关闭后按游客获取，账号关注等其他功能仍使用登录账号".t,
+                    value: controller.playWithLogin.value,
+                    onChanged: controller.setPlayWithLogin,
+                  ),
+                ),
               ],
             ),
           ),

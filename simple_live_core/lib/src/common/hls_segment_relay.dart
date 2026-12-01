@@ -34,8 +34,16 @@ class HlsSegmentRelay {
   /// 同一路同时下载的分段数
   static const int maxParallel = 3;
 
-  /// 播放器多久没来读列表就丢掉（关掉直播间、换线路、切换清晰度后）
+  /// 播放器多久没来读列表就清掉下载的分段（关掉直播间、换线路、切换清晰度后，或者是没在播的备用线路）。
+  /// 登记留着：播放器换到备用线路时再来读，从头取
   static const Duration idleTimeout = Duration(minutes: 2);
+
+  /// 登记最多留几路，多了丢掉最久没人读的
+  static const int maxStreams = 64;
+
+  /// 上游列表最多等多久：再等下去播放器（15 秒超时）会先放弃、当成断流。
+  /// 等不及时先给上一次的列表，上游的列表在后台照样取
+  static Duration playlistWait = const Duration(seconds: 6);
 
   io.HttpServer? _server;
   Future<io.HttpServer>? _starting;
@@ -95,18 +103,27 @@ class HlsSegmentRelay {
         .whenComplete(() => _starting = null);
   }
 
-  void _dropIdle() {
-    var now = DateTime.now();
-    _streams.removeWhere((_, s) {
-      var idle = now.difference(s.lastRequest) > idleTimeout;
-      if (idle) s.dispose();
-      return idle;
-    });
-    if (_streams.isEmpty) {
+  void _dropIdle([DateTime? now]) {
+    now ??= DateTime.now();
+    for (var s in _streams.values) {
+      if (!s.asleep && now.difference(s.lastRequest) > idleTimeout) s.sleep();
+    }
+    if (_streams.length > maxStreams) {
+      var oldest = _streams.entries.toList()
+        ..sort((a, b) => a.value.lastRequest.compareTo(b.value.lastRequest));
+      for (var entry in oldest.take(_streams.length - maxStreams)) {
+        entry.value.dispose();
+        _streams.remove(entry.key);
+      }
+    }
+    if (_streams.values.every((s) => s.asleep)) {
       _cleanup?.cancel();
       _cleanup = null;
     }
   }
+
+  /// 测试用：按 [now] 的时间清一次没人读的
+  void debugDropIdle(DateTime now) => _dropIdle(now);
 
   Future<void> _handle(io.HttpRequest request) async {
     var response = request.response;
@@ -121,6 +138,8 @@ class HlsSegmentRelay {
         return;
       }
       stream.lastRequest = DateTime.now();
+      // 睡着的备用线路又有人读了：清理的计时接着跑
+      _cleanup ??= Timer.periodic(const Duration(seconds: 30), (_) => _dropIdle());
       if (parts.length == 3 && parts[2] == "index.m3u8") {
         var text = await stream.playlist();
         response.headers.contentType =
@@ -193,11 +212,19 @@ class _RelayStream {
   bool _disposed = false;
 
   Future<String>? _fetching;
+
+  /// [restart] 时加一：之前开始的那次取列表回来以后不用
+  int _epoch = 0;
   DateTime? _fetchedAt;
   String? _lastPlaylist;
   int _active = 0;
 
+  /// 太久没人读，下载的分段已经清掉；再有人读时从头取
+  bool asleep = false;
+
   void restart() {
+    _epoch++;
+    _fetching = null;
     _window.clear();
     _ended = false;
     _passThrough = false;
@@ -216,15 +243,38 @@ class _RelayStream {
     _initData = null;
   }
 
-  /// 给播放器的列表。上游刷新失败时，刚取到过的列表（目标时长三倍以内）先顶上
+  /// 清掉下载的分段，登记留着
+  void sleep() {
+    restart();
+    asleep = true;
+  }
+
+  /// 给播放器的列表。上游刷新失败时，刚取到过的列表（目标时长三倍以内）先顶上；
+  /// 上游 [HlsSegmentRelay.playlistWait] 还没回来时也先给上一次的，后台取回来以后照常更新
   Future<String> playlist() async {
+    asleep = false;
+    var fetch = _fetching;
+    if (fetch == null) {
+      late Future<String> started;
+      started = _refresh().whenComplete(() {
+        if (identical(_fetching, started)) _fetching = null;
+      });
+      // 等不及先返回了：后台那次出错不算没人处理
+      started.ignore();
+      _fetching = fetch = started;
+    }
+    var last = _lastPlaylist;
     try {
-      var text = await (_fetching ??= _fetch(upstream)
-          .whenComplete(() => _fetching = null));
-      _update(text);
-      _fetchedAt = DateTime.now();
+      if (last == null) {
+        return await fetch;
+      }
+      return await fetch.timeout(HlsSegmentRelay.playlistWait, onTimeout: () {
+        CoreLog.w(
+          "HLS 中转：上游列表 ${HlsSegmentRelay.playlistWait.inSeconds} 秒没回来，先用上一次的",
+        );
+        return last;
+      });
     } catch (e) {
-      var last = _lastPlaylist;
       var at = _fetchedAt;
       if (last == null ||
           at == null ||
@@ -234,9 +284,20 @@ class _RelayStream {
       CoreLog.w("HLS 中转：刷新列表失败，先用上一次的（$e）");
       return last;
     }
-    var text = _passThrough ? _passThroughText! : _render();
-    _lastPlaylist = text;
-    return text;
+  }
+
+  /// 取一次上游列表：更新分段窗口，记下给播放器的列表
+  Future<String> _refresh() async {
+    var epoch = _epoch;
+    var text = await _fetch(upstream);
+    if (epoch != _epoch) {
+      throw StateError("取列表时已经清掉了，这次的不用");
+    }
+    _update(text);
+    _fetchedAt = DateTime.now();
+    var rendered = _passThrough ? _passThroughText! : _render();
+    _lastPlaylist = rendered;
+    return rendered;
   }
 
   Future<Uint8List?> init(int generation) async {

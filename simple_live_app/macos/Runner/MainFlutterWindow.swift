@@ -33,6 +33,9 @@ enum NativeHttp {
         return
       }
       var request = URLRequest(url: url, timeoutInterval: 20)
+      // 不用系统的 Cookie 存储：要带的 Cookie 由 Dart 写在请求头里。否则登录后的请求存下的
+      // Cookie 会被自动带到别的请求上（取直播间、播放地址要能按游客发），还会盖掉请求头里写的
+      request.httpShouldHandleCookies = false
       request.httpMethod = args["method"] as? String ?? "GET"
       (args["headers"] as? [String: String])?.forEach { key, value in
         request.setValue(value, forHTTPHeaderField: key)

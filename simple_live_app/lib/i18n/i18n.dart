@@ -17,6 +17,34 @@ export 'package:simple_live_core/simple_live_core.dart' show CoreText, I18nText;
 String upperFirst(String text) =>
     text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 
+/// 清晰度名字开头会出现的几个词（平台给的名字常常是它们加上码率、分辨率）
+const List<String> kQualityWords = ["原画", "蓝光", "超清", "高清", "标清", "流畅"];
+
+/// 清晰度的名字换成界面语言：整个名字有译文就用它；没有时只换开头的“原画、蓝光、超清…”，
+/// 后面的码率、分辨率照旧（蓝光4M → Blu-ray 4M，原画1080P60 → Source 1080P60）。
+/// 没有译文的（简体中文）原样返回
+String qualityName(String name) {
+  var whole = name.t;
+  if (whole != name) {
+    return whole;
+  }
+  for (var word in kQualityWords) {
+    if (!name.startsWith(word)) {
+      continue;
+    }
+    var translated = word.t;
+    if (translated == word) {
+      return name;
+    }
+    var rest = name.substring(word.length);
+    // 译文以拉丁字母、数字结尾时和后面隔一个空格
+    var gap = RegExp(r'[A-Za-z0-9]$').hasMatch(translated) &&
+        !rest.startsWith(" ");
+    return "$translated${gap ? " " : ""}$rest";
+  }
+  return name;
+}
+
 /// 一种界面语言
 class AppLanguage {
   /// 语言代码：zh-Hans、zh-Hant、en，导入的文件用它自己写的（如 ja、de）

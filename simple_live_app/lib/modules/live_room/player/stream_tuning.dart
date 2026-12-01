@@ -1,5 +1,7 @@
 import 'package:media_kit/media_kit.dart';
 import 'package:simple_live_app/app/log.dart';
+import 'package:simple_live_core/simple_live_core.dart'
+    show YouTubeAdaptiveRelay;
 
 /// 按直播流的类型调整 mpv 的网络参数。
 ///
@@ -16,9 +18,37 @@ class StreamTuning {
     return path.endsWith('.m3u8') || url.toLowerCase().contains('.m3u8?');
   }
 
+  /// 按整段到达的流：HLS，以及 YouTube 1080p 以上几档的本机中转（5 秒一段接成的两路流，
+  /// 合成一个 edl:// 地址）。网络参数和追帧留的缓冲都照 HLS 的来
+  static bool isSegmented(String url) =>
+      isHls(url) || YouTubeAdaptiveRelay.isRelayUrl(url);
+
+  /// 线路列表里写在线路后面的类型：FLV、HLS；YouTube 1080p 以上几档的中转是 DASH
+  /// 那样的分段（视频、音频各一路）
+  static String lineKind(String url) {
+    if (YouTubeAdaptiveRelay.isRelayUrl(url)) {
+      return "DASH";
+    }
+    return url.contains(".flv") ? "FLV" : "HLS";
+  }
+
+  /// 这些线路是不是都按整段到达（[apply] 照这个选网络参数）
+  static bool segmented(List<String> urls) =>
+      urls.isNotEmpty && urls.every(isSegmented);
+
+  /// “强制使用 HTTPS”：把 http 地址换成 https。本机中转的地址（127.0.0.1，YouTube、
+  /// 直播源的中转，以及包着它们的 edl:// 合成地址）只有 http，不换
+  static String forceHttps(String url) => url.contains("http://127.0.0.1:")
+      ? url
+      : url.replaceAll("http://", "https://");
+
   /// 线路列表里显示的 CDN 节点名：主机名的第一段（d1--ov-gotcha03 → ov-gotcha03），
   /// B 站的 mcdn（PCDN）节点名是随机串，统一写 mcdn
   static String lineNode(String url) {
+    // 合成地址（edl://，里面包着本机中转的两个地址）没有节点名
+    if (url.startsWith("edl://")) {
+      return "";
+    }
     var host = Uri.tryParse(url)?.host ?? "";
     if (host.isEmpty || host == "127.0.0.1") {
       return "";
@@ -77,7 +107,7 @@ class StreamTuning {
   static Future<void> apply(Player player, List<String> urls) async {
     var native = player.platform;
     if (native is! NativePlayer) return;
-    var hls = urls.isNotEmpty && urls.every(isHls);
+    var hls = segmented(urls);
     for (var entry in mpvOptions(hls: hls).entries) {
       try {
         await native.setProperty(entry.key, entry.value);

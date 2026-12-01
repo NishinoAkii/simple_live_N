@@ -974,7 +974,9 @@ class PlayerController extends BaseController
       }
     });
     _logSubscription = player.stream.log.listen((event) {
-      Log.d("播放器日志：$event");
+      if (shouldLogPlayerLine(event.text)) {
+        Log.d("播放器日志：$event");
+      }
       onPlayerLog(event);
     });
     _widthSubscription = player.stream.width.listen((event) {
@@ -1111,6 +1113,21 @@ class PlayerController extends BaseController
         ],
       ),
     );
+  }
+
+  /// 每段都报一次、没有用处的警告（B 站的 fMP4 分段都带着 moov），每个直播间只记第一次，
+  /// 不然几个小时的日志全是它
+  static const List<String> kQuietPlayerLogs = ["Found duplicated MOOV Atom"];
+  final Set<String> _quietLogged = {};
+
+  @visibleForTesting
+  bool shouldLogPlayerLine(String text) {
+    for (var noise in kQuietPlayerLogs) {
+      if (text.contains(noise)) {
+        return _quietLogged.add(noise);
+      }
+    }
+    return true;
   }
 
   @override

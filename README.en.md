@@ -11,7 +11,7 @@
 Simply watch live streams
 </p>
 
-simple_live_N is a modified version of [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) by [xiaoyaocz](https://github.com/xiaoyaocz). It is based on upstream version 1.11.7 and released under the GPL-3.0 license. On top of the upstream features, we have added many more.
+simple_live_N is a modified version of [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) by [xiaoyaocz](https://github.com/xiaoyaocz). It is based on upstream version 1.11.7 and released under the GPL-3.0 license. In addition to the upstream features, it adds the following.
 
 ![Light mode](/assets/screenshot_light.jpg)
 
@@ -19,14 +19,15 @@ simple_live_N is a modified version of [Simple Live](https://github.com/xiaoyaoc
 
 ## Main new features
 
-- [Live source subscriptions](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/README.en.md): one script per platform, updated without reinstalling the app.
-- Speed up to catch up: when the picture falls behind, playback speeds up slightly to get close to live again.
+- [Live source subscriptions](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/README.en.md): each platform is added by its own script, which can be updated without reinstalling the app; "Update all" checks and updates every subscribed live source at once.
+- Quality and login: you can choose whether quality and stream requests use your logged-in account, which gives access to qualities that require a login; when a platform provides a different quality from the one selected, a notice appears in the chat. YouTube live supports 1440p and 4K.
+- Catch-up speed: when the picture falls behind, playback speeds up slightly to return close to real time.
 - Sync between devices: follows, watch history, settings and live source subscriptions sync over WebDAV or the LAN, with times converted between time zones.
 - Danmaku in picture-in-picture: the floating window on Android and iOS can show danmaku, with its own style settings.
 - Windows multi-window: up to 6 live rooms at once, with video rendered directly through Direct3D 11 for lower CPU use.
 - Interface languages: Simplified Chinese, Traditional Chinese and English built in; [translations](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/README.en.md) such as Japanese and Spanish can be downloaded in the app.
 
-Twitch, Kick, YouTube and more are new too; see [Releases](https://github.com/NishinoAkii/simple_live_N/releases) for everything.
+Twitch, Kick, YouTube and other platforms have also been added, as well as a Linux version. See [Releases](https://github.com/NishinoAkii/simple_live_N/releases) for the changes in each version.
 
 ![Home](/assets/screenshot_n_home.jpg)
 
@@ -77,9 +78,9 @@ Flutter: `3.50.0`
 
 ## References
 
-This project is built on [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) and draws on the projects below. If you find them useful, please give them a star.
+This project is built on [Simple Live](https://github.com/xiaoyaocz/dart_simple_live) and draws on the projects below. If they are useful to you, please consider starring them.
 
-[AllLive](https://github.com/xiaoyaocz/AllLive) `the C# version of the upstream project, worth a look if you are interested`
+[AllLive](https://github.com/xiaoyaocz/AllLive) `the C# version of the upstream project`
 
 [dart_tars_protocol](https://github.com/xiaoyaocz/dart_tars_protocol.git)
 

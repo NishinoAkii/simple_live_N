@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as p;
 import 'package:simple_live_app/app/multi_window/multi_window.dart';
+import 'package:simple_live_app/app/multi_window/multi_window_widgets.dart';
 import 'package:simple_live_app/app/multi_window/window_args.dart';
 import 'package:simple_live_app/app/multi_window/window_layout.dart';
 import 'package:simple_live_app/app/multi_window/window_set.dart';
@@ -230,6 +231,127 @@ void main() {
       expect(slots(create().last.value), [2, 3, 1]);
     });
 
+    test("没开多开窗口时，下次启动问主窗口在看的直播间，随时改；退出直播间以后关就不问", () {
+      mainRoom = room("9", name: "甲");
+      recorder.mainRoomChanged();
+      var saved = stored(WindowSetRecorder.kSession)!;
+      expect(saved.isEmpty, isTrue);
+      expect(saved.mainRoom, mainRoom);
+      // 下次启动：问这个直播间
+      mainRoom = null;
+      var next = create();
+      expect(next.startup.value!.isEmpty, isTrue);
+      expect(next.startup.value!.mainRoom, room("9", name: "甲"));
+      // 读到以后先记成不问（这次还没进直播间）
+      expect(storage.values.containsKey(WindowSetRecorder.kSession), isFalse);
+      mainRoom = room("8", name: "乙");
+      next.mainRoomChanged();
+      expect(stored(WindowSetRecorder.kSession)!.mainRoom, mainRoom);
+      // 退出直播间以后关：下次不问
+      mainRoom = null;
+      next.mainRoomChanged();
+      expect(storage.values.containsKey(WindowSetRecorder.kSession), isFalse);
+      expect(create().startup.value, isNull);
+    });
+
+    test("音量、位置这些变了不重写；手动关掉最后一个、关全部以后回到主窗口在看的直播间", () async {
+      mainRoom = room("9");
+      recorder.mainRoomChanged();
+      storage.values[WindowSetRecorder.kSession] = "x";
+      // 同一个直播间
+      recorder.mainRoomChanged();
+      expect(storage.values[WindowSetRecorder.kSession], "x");
+      // 开着多开窗口时不改它（崩了时问开着的那一组）
+      recorder.opened(entry(1, "1", cells[0]));
+      mainRoom = room("7");
+      recorder.mainRoomChanged();
+      expect(storage.values[WindowSetRecorder.kSession], "x");
+      // 手动关掉最后一个
+      recorder.exited(1);
+      var saved = stored(WindowSetRecorder.kSession)!;
+      expect(saved.isEmpty, isTrue);
+      expect(saved.mainRoom, room("7"));
+      // 关全部（主窗口还开着）
+      recorder.opened(entry(2, "2", cells[1]));
+      mainRoom = room("6");
+      recorder.mainRoomChanged();
+      expect(stored(WindowSetRecorder.kSession)!.mainRoom, room("7"));
+      expect(await recorder.closingAll(), isTrue);
+      saved = stored(WindowSetRecorder.kSession)!;
+      expect(saved.isEmpty, isTrue);
+      expect(saved.mainRoom, room("6"));
+      recorder.exited(2);
+      var next = create();
+      expect(next.startup.value!.isEmpty, isTrue);
+      expect(next.startup.value!.mainRoom, room("6"));
+      // 上次的一组还在（历史页能打开）
+      expect(slots(next.last.value), [2]);
+    });
+
+    test("主窗口退出时开着多开窗口：下次启动问这一组和主窗口的直播间，之后主窗口再变也不改", () async {
+      mainRoom = room("9", name: "甲");
+      recorder.mainRoomChanged();
+      recorder.opened(entry(1, "1", cells[0]));
+      recorder.opened(entry(2, "2", cells[1]));
+      recorder.exiting();
+      await recorder.closingAll();
+      // 退出时主窗口的直播间页面也关了
+      mainRoom = null;
+      recorder.mainRoomChanged();
+      recorder.exited(1);
+      recorder.exited(2);
+      expect(slots(stored(WindowSetRecorder.kSession)), [1, 2]);
+      var startup = create().startup.value!;
+      expect(slots(startup), [1, 2]);
+      expect(startup.mainRoom, room("9", name: "甲"));
+    });
+
+    test("主窗口退出时最后一个多开窗口自己先退了：下次启动问的是它", () async {
+      mainRoom = room("9");
+      recorder.mainRoomChanged();
+      recorder.opened(entry(1, "1", cells[0]));
+      recorder.exiting();
+      recorder.exited(1);
+      expect(await recorder.closingAll(), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      var startup = create().startup.value!;
+      expect(slots(startup), [1]);
+      expect(startup.mainRoom, room("9"));
+    });
+
+    test("开着多开窗口时崩了：下次启动问当时开着的一组", () {
+      mainRoom = room("9");
+      recorder.mainRoomChanged();
+      recorder.opened(entry(1, "1", cells[0]));
+      var next = create();
+      expect(slots(next.startup.value), [1]);
+      expect(next.startup.value!.mainRoom, room("9"));
+    });
+
+    test("上次的一组不再每次都问：之后没开多开窗口退出时只问主窗口的直播间", () async {
+      recorder.opened(entry(1, "1", cells[0]));
+      mainRoom = room("9");
+      recorder.exiting();
+      await recorder.closingAll();
+      recorder.exited(1);
+      // 第二次启动：问这一组；这次没开多开窗口，在直播间 8 里关
+      mainRoom = null;
+      var second = create();
+      expect(slots(second.startup.value), [1]);
+      mainRoom = room("8");
+      second.mainRoomChanged();
+      // 第三次：问直播间 8，上次的一组还在（历史页）
+      mainRoom = null;
+      var third = create();
+      expect(third.startup.value!.isEmpty, isTrue);
+      expect(third.startup.value!.mainRoom, room("8"));
+      expect(slots(third.last.value), [1]);
+      // 这次没进直播间就关：第四次不问
+      var fourth = create();
+      expect(fourth.startup.value, isNull);
+      expect(slots(fourth.last.value), [1]);
+    });
+
     test("每个编号记住用户拖到的位置：刚开时报的不算，挪过的记下，下次启动还在", () {
       recorder.opened(entry(1, "1", cells[0]));
       recorder.opened(entry(2, "2", null));
@@ -252,9 +374,11 @@ void main() {
     });
 
     test("存档只在本机，不进备份和同步", () {
-      expect(WindowSetRecorder.storageKeys, hasLength(6));
+      expect(WindowSetRecorder.storageKeys, hasLength(7));
       expect(WindowSetRecorder.storageKeys,
           contains(WindowSetRecorder.kRoomLayouts));
+      expect(
+          WindowSetRecorder.storageKeys, contains(WindowSetRecorder.kSession));
       for (var key in [
         ...WindowSetRecorder.storageKeys,
         StartupRestoreSetting.kKey,
@@ -1486,12 +1610,48 @@ void main() {
           StartupAction.none);
       expect(decide(StartupRestore.open, last: WindowSet(const [], time: time)),
           StartupAction.none);
+      // 只有主窗口的直播间：也问、也能直接打开
+      var onlyMain = WindowSet(const [], mainRoom: room("9"), time: time);
+      expect(decide(StartupRestore.ask, last: onlyMain), StartupAction.ask);
+      expect(decide(StartupRestore.open, last: onlyMain), StartupAction.open);
+      expect(decide(StartupRestore.off, last: onlyMain), StartupAction.none);
+      expect(decide(StartupRestore.ask, last: onlyMain, forRoom: true),
+          StartupAction.none);
+      // 平台没装了（删掉的直播源）：一个都打不开时不问，主窗口的还能打开时照常问
+      bool noDouyu(String siteId) => siteId != "douyu";
+      StartupAction withKnown(WindowSet last, bool Function(String) known) =>
+          StartupRestoreSetting.decide(StartupRestore.ask,
+              canOpen: true, last: last, forRoom: false, known: known);
+      expect(withKnown(onlyMain, noDouyu), StartupAction.none);
+      expect(withKnown(set, noDouyu), StartupAction.none);
+      expect(
+          withKnown(
+              WindowSet([entry(1, "1", cells[0])],
+                  mainRoom: const WindowRoom(siteId: "bilibili", roomId: "2"),
+                  time: time),
+              noDouyu),
+          StartupAction.ask);
+      expect(withKnown(set, (_) => true), StartupAction.ask);
+      expect(withKnown(onlyMain, (_) => true), StartupAction.ask);
       // 副窗口、不是电脑：不问
       expect(decide(StartupRestore.ask, canOpen: false), StartupAction.none);
       expect(decide(StartupRestore.open, canOpen: false), StartupAction.none);
       // 带着链接或参数启动、已经进了直播间：不问
       expect(decide(StartupRestore.ask, forRoom: true), StartupAction.none);
       expect(decide(StartupRestore.open, forRoom: true), StartupAction.none);
+    });
+
+    test("问的话：只有主窗口的直播间、多开窗口和主窗口的直播间、只有多开窗口", () {
+      var main = room("9", name: "甲");
+      expect(startupQuestion(WindowSet(const [], mainRoom: main, time: time)),
+          "打开上次打开的直播间（甲）吗？");
+      expect(
+          startupQuestion(WindowSet(
+              [entry(1, "1", cells[0]), entry(2, "2", cells[1])],
+              mainRoom: main,
+              time: time)),
+          "上次开着直播间（甲）和 2 个多开窗口，要都打开吗？");
+      expect(startupQuestion(set), "上次开着 1 个窗口，要都打开吗？");
     });
 
     test("设置存在本机，改了马上生效", () async {

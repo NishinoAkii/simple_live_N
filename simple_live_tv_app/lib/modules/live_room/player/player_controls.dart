@@ -411,8 +411,8 @@ void showPlayerSettings(LiveRoomController controller) {
                   value: controller.currentQuality,
                   onChanged: (e) {
                     Get.back();
-                    controller.currentQuality = e;
-                    controller.getPlayUrl();
+                    // 地址取到后清晰度的名字和线路一起换
+                    controller.openQuality(e, manual: true);
                   },
                 ),
               ),

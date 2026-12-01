@@ -334,8 +334,12 @@ class ScriptLiveSite implements LiveSite {
     Map<String, dynamic> quality,
   ) async {
     var v = await _call("playUrls", [room, quality]);
+    var requested = quality["name"]?.toString();
     var url = _httpOnly(
-      _convert("playUrls", () => scriptPlayUrl(v, "playUrls()")),
+      _convert(
+        "playUrls",
+        () => scriptPlayUrl(v, "playUrls()", requested: requested),
+      ),
     );
     var fixes = scriptHlsFixes(v);
     if (fixes.isEmpty || !useHlsFix) return url;
@@ -367,8 +371,17 @@ class ScriptLiveSite implements LiveSite {
         urls.add(u);
       }
     }
-    return LivePlayUrl(urls: urls, headers: url.headers);
+    return _withUrls(url, urls);
   }
+
+  /// 换了地址的 [url]（请求头、实际给的清晰度不变）
+  static LivePlayUrl _withUrls(LivePlayUrl url, List<String> urls) =>
+      LivePlayUrl(
+        urls: urls,
+        headers: url.headers,
+        servedQuality: url.servedQuality,
+        servedNote: url.servedNote,
+      );
 
   /// playUrls 返回 hlsFix 时是否经本机中转（测试、检查工具可以关掉看原地址）
   static bool useHlsFix = true;
@@ -381,7 +394,7 @@ class ScriptLiveSite implements LiveSite {
     }).toList();
     if (urls.length == url.urls.length) return url;
     CoreLog.w("$name：丢掉了 ${url.urls.length - urls.length} 个不是 http(s) 的播放地址");
-    return LivePlayUrl(urls: urls, headers: url.headers);
+    return _withUrls(url, urls);
   }
 
   @override

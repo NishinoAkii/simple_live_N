@@ -644,6 +644,11 @@ class WindowSetRecorder {
 
   static const String kLast = "MultiWindowLastSet";
   static const String kOpen = "MultiWindowOpenSet";
+
+  /// 下次启动时问的：主窗口上次退出时开着的一组（连同主窗口在看的直播间）。没开多开窗口时
+  /// 只有主窗口在看的直播间（[WindowSet.isEmpty]），不在直播间里时不存；这时随时改，
+  /// 主窗口崩了、直接关机也是最后的样子
+  static const String kSession = "MultiWindowLastSession";
   static const String kSlots = "MultiWindowSlotPlacements";
 
   /// 每个编号（0 是主窗口）选的声音输出设备
@@ -659,6 +664,7 @@ class WindowSetRecorder {
   static const List<String> storageKeys = [
     kLast,
     kOpen,
+    kSession,
     kSlots,
     kSlotDevices,
     kGroups,
@@ -699,6 +705,14 @@ class WindowSetRecorder {
   /// 报过清晰度的窗口（开窗口、换直播间以后重新算）：第一次报的是读到清晰度以后选的
   final Set<int> _qualitySeen = {};
   final Rx<WindowSet?> _last = Rx<WindowSet?>(null);
+  final Rx<WindowSet?> _startup = Rx<WindowSet?>(null);
+
+  /// [kSession] 里记的主窗口直播间（[_sessionSaved] 时）：没变就不重写
+  WindowRoom? _sessionRoom;
+  bool _sessionSaved = false;
+
+  /// 主窗口在退出（[exiting]）：下次启动问的已经定下来
+  bool _exiting = false;
   bool _loaded = false;
   Timer? _saveTimer;
 
@@ -706,7 +720,7 @@ class WindowSetRecorder {
   Future<void> _roomWrites = Future.value();
 
   /// 马上开始写（按调用的顺序），记着什么时候写完
-  void _writeInOrder(String key, String value) {
+  void _writeInOrder(String key, String? value) {
     var write = _write(key, value);
     _roomWrites = _roomWrites.then((_) => write);
   }
@@ -720,6 +734,14 @@ class WindowSetRecorder {
   Rx<WindowSet?> get last {
     _load();
     return _last;
+  }
+
+  /// 这次启动时问的（[kSession]；上次主窗口没有正常退出时是当时开着的一组）：开着的一组，
+  /// 或者只有主窗口在看的直播间（[WindowSet.isEmpty]）。上次退出时不在直播间里、
+  /// 也没开多开窗口时为 null
+  Rx<WindowSet?> get startup {
+    _load();
+    return _startup;
   }
 
   /// 开着的副窗口，含正在关的（按打开的顺序）
@@ -942,6 +964,8 @@ class WindowSetRecorder {
   void mainRoomChanged() {
     if (active.isNotEmpty) {
       _scheduleSave();
+    } else {
+      _saveSession();
     }
   }
 
@@ -998,8 +1022,15 @@ class WindowSetRecorder {
       _saveOpen();
       return;
     }
-    // 手动关掉了最后一个：这一组到此为止
-    unawaited(_freeze([entry]));
+    // 手动关掉了最后一个：这一组到此为止，下次启动问的回到主窗口在看的直播间。
+    // 主窗口正在退出（还没开始关它，它自己先退了）：下次启动问的是这一组
+    var frozen = _freeze([entry]);
+    if (_exiting) {
+      unawaited(frozen.then((set) => _write(kSession, set.encode())));
+    } else {
+      unawaited(frozen);
+      _saveSession();
+    }
   }
 
   /// 关全部多开窗口、主窗口退出：开着的这一组定下来，之后它们退出时不再改。
@@ -1011,6 +1042,12 @@ class WindowSetRecorder {
     }
     _closing.addAll(list.map((e) => e.slot));
     var set = await _freeze(list);
+    // 主窗口退出：下次启动问这一组。只是关全部：主窗口还开着，问的是它在看的直播间
+    if (_exiting) {
+      await _write(kSession, set.encode());
+    } else {
+      _saveSession();
+    }
     // 主窗口在一个直播间里：这一组记在它名下（同一个直播间只留最近的一组）。
     // 之前手动关掉的不在里面
     var main = set.mainRoom;
@@ -1046,6 +1083,31 @@ class WindowSetRecorder {
     }
   }
 
+  /// 主窗口要退出了（关多开窗口之前）：开着的一组在 [closingAll] 里记成下次启动问的，
+  /// 之后主窗口的直播间再变也不改
+  void exiting() {
+    _exiting = true;
+  }
+
+  /// 没开多开窗口时：下次启动问主窗口在看的直播间，不在直播间里时不问。直播间没变就不重写
+  void _saveSession() {
+    if (_exiting) {
+      return;
+    }
+    _load();
+    var room = _mainRoom?.call();
+    if (_sessionSaved && room == _sessionRoom) {
+      return;
+    }
+    _sessionRoom = room;
+    _sessionSaved = true;
+    _writeInOrder(
+        kSession,
+        room == null
+            ? null
+            : WindowSet(const [], mainRoom: room, time: _clock()).encode());
+  }
+
   /// 马上存（不等 [saveDelay]）
   Future<void> flush() async {
     if (_saveTimer?.isActive ?? false) {
@@ -1066,18 +1128,30 @@ class WindowSetRecorder {
       return;
     }
     var last = WindowSet.decode(storage.getValue<String>(kLast, ""));
+    var sessionText = storage.getValue<String>(kSession, "");
+    var startup = WindowSet.decode(sessionText);
     var openText = storage.getValue<String>(kOpen, "");
     if (openText.isNotEmpty) {
       var open = WindowSet.decode(openText);
       // 上次主窗口没有正常退出（崩了、直接关机）：当时开着的就是上次的一组
       if (open != null && !open.isEmpty) {
         last = open;
+        startup = open;
         unawaited(_write(kLast, open.encode()));
         Log.i("多开：上次没有正常退出，记下当时开着的 ${open.windows.length} 个窗口");
       }
       unawaited(_write(kOpen, null));
     }
     _last.value = last == null || last.isEmpty ? null : last;
+    _startup.value =
+        startup == null || (startup.isEmpty && startup.mainRoom == null)
+            ? null
+            : startup;
+    // 这次还没进直播间、没开多开窗口：先记成不问，之后跟着改
+    _sessionSaved = true;
+    if (sessionText.isNotEmpty) {
+      _writeInOrder(kSession, null);
+    }
     try {
       var json = jsonDecode(storage.getValue<String>(kSlots, ""));
       if (json is Map) {
@@ -1187,13 +1261,14 @@ class WindowSetRecorder {
   }
 }
 
-/// 启动时恢复上次的多开窗口：询问（默认）、直接打开、不打开
+/// 启动时打开上次的直播间（上次退出时开着的多开窗口、主窗口在看的直播间）：
+/// 询问（默认）、直接打开、不打开（不再提示）
 enum StartupRestore { ask, open, off }
 
 /// 主窗口启动时要做的：不管、问一下、直接打开
 enum StartupAction { none, ask, open }
 
-/// “启动时恢复上次的多开窗口”的设置，只在本机（SyncCompat.localOnlySettingKeys）
+/// “启动时打开上次的直播间”的设置，只在本机（SyncCompat.localOnlySettingKeys）
 class StartupRestoreSetting {
   StartupRestoreSetting._();
 
@@ -1230,14 +1305,25 @@ class StartupRestoreSetting {
   }
 
   /// 主窗口启动时怎么办。[canOpen]：能开多开窗口的主窗口（副窗口、不是电脑时为 false）；
-  /// [last]：上次的一组；[forRoom]：这次启动是为了打开某个直播间（链接、参数）
+  /// [last]：上次退出时的样子（[WindowSetRecorder.startup]，可以只有主窗口的直播间）；
+  /// [forRoom]：这次启动是为了打开某个直播间（链接、参数）；[known]：这个平台还在
+  /// （删掉的直播源打不开，一个都打不开时不问）
   static StartupAction decide(
     StartupRestore setting, {
     required bool canOpen,
     required WindowSet? last,
     required bool forRoom,
+    bool Function(String siteId)? known,
   }) {
-    if (!canOpen || forRoom || last == null || last.isEmpty) {
+    if (!canOpen ||
+        forRoom ||
+        last == null ||
+        (last.isEmpty && last.mainRoom == null)) {
+      return StartupAction.none;
+    }
+    if (known != null &&
+        !last.windows.any((e) => known(e.room.siteId)) &&
+        !(last.mainRoom != null && known(last.mainRoom!.siteId))) {
       return StartupAction.none;
     }
     return switch (setting) {

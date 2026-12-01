@@ -13,6 +13,10 @@ class _Upstream {
   int segmentRequests = 0;
   String? master;
 
+  /// 列表晚这么久回（CDN 慢）
+  Duration playlistDelay = Duration.zero;
+  int playlistRequests = 0;
+
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
@@ -20,7 +24,9 @@ class _Upstream {
       var path = request.uri.path;
       var response = request.response;
       if (path == "/live/index.m3u8") {
-        response.write(master ??
+        playlistRequests++;
+        // 收到请求时的列表，慢的时候晚一点送到
+        var text = master ??
             [
               "#EXTM3U",
               "#EXT-X-VERSION:7",
@@ -31,7 +37,11 @@ class _Upstream {
                 "#EXTINF:1.000,",
                 "$n.m4s",
               ],
-            ].join("\n"));
+            ].join("\n");
+        if (playlistDelay > Duration.zero) {
+          await Future.delayed(playlistDelay);
+        }
+        response.write(text);
       } else if (path.endsWith(".m4s")) {
         segmentRequests++;
         response.write("segment ${path.split("/").last}");
@@ -118,6 +128,81 @@ void main() {
     var init = RegExp(r'URI="([^"]+)"').firstMatch(text)!.group(1)!;
     expect(await _get("$base$init"), "init h2.mp4");
     expect(restarts, 1);
+  });
+
+  test('没人读的备用线路：清掉分段，登记留着，播放器换过去时照样能用', () async {
+    var relay = HlsSegmentRelay.instance;
+    var main = await relay.register("${upstream.url}?line=1");
+    var backup = await relay.register("${upstream.url}?line=2");
+    expect(await _get(main), contains("seg/102.m4s"));
+    // 三分钟后清理：两路都睡着了（备用线路一直没人读，正在播的也算没人读）
+    relay.debugDropIdle(DateTime.now().add(const Duration(minutes: 3)));
+    upstream.first = 105;
+    var text = await _get(backup);
+    expect(text, contains("#EXT-X-MEDIA-SEQUENCE:105"));
+    expect(text, contains("seg/107.m4s"));
+    // 从头取：窗口里没有睡之前的分段
+    expect(text, isNot(contains("seg/102.m4s")));
+    var revived = await _get(main);
+    expect(revived, contains("seg/107.m4s"));
+    expect(revived, isNot(contains("seg/102.m4s")));
+  });
+
+  test('上游列表慢：先给上一次的，后台取回来以后照常更新', () async {
+    var relay = HlsSegmentRelay.instance;
+    var wait = HlsSegmentRelay.playlistWait;
+    HlsSegmentRelay.playlistWait = const Duration(milliseconds: 300);
+    addTearDown(() => HlsSegmentRelay.playlistWait = wait);
+    var local = await relay.register("${upstream.url}?slow=1");
+    expect(await _get(local), contains("#EXT-X-MEDIA-SEQUENCE:100"));
+    upstream.first = 101;
+    upstream.playlistDelay = const Duration(milliseconds: 1500);
+    var watch = Stopwatch()..start();
+    var stale = await _get(local);
+    watch.stop();
+    // 没等上游：马上给了上一次的
+    expect(watch.elapsed, lessThan(const Duration(milliseconds: 1200)));
+    expect(stale, contains("#EXT-X-MEDIA-SEQUENCE:100"));
+    // 后台那次取回来了：再读就是新的，不用再等
+    await Future.delayed(const Duration(milliseconds: 1600));
+    var requests = upstream.playlistRequests;
+    upstream.playlistDelay = Duration.zero;
+    expect(await _get(local), contains("seg/103.m4s"));
+    expect(upstream.playlistRequests, requests + 1);
+  });
+
+  test('取列表时清掉了（睡了）：马上有人读就重新取，清掉之前那次回来的不用', () async {
+    var relay = HlsSegmentRelay.instance;
+    var local = await relay.register("${upstream.url}?late=1");
+    expect(await _get(local), contains("#EXT-X-MEDIA-SEQUENCE:100"));
+    upstream.first = 101;
+    upstream.playlistDelay = const Duration(milliseconds: 400);
+    var pending = _get(local).catchError((_) => "");
+    await Future.delayed(const Duration(milliseconds: 100));
+    relay.debugDropIdle(DateTime.now().add(const Duration(minutes: 3)));
+    upstream.first = 105;
+    upstream.playlistDelay = const Duration(milliseconds: 1200);
+    var woke = _get(local);
+    // 清掉之前那次先回来了；这时再读，接着等正在取的这次，不另外再取
+    await pending;
+    await Future.delayed(const Duration(milliseconds: 100));
+    var requests = upstream.playlistRequests;
+    var again = _get(local);
+    var texts = await Future.wait([woke, again]);
+    expect(upstream.playlistRequests, requests);
+    for (var text in texts) {
+      expect(text, contains("#EXT-X-MEDIA-SEQUENCE:105"));
+      expect(text, isNot(contains("seg/101.m4s")));
+    }
+  });
+
+  test('第一次读列表没有上一次的：等上游回来', () async {
+    var wait = HlsSegmentRelay.playlistWait;
+    HlsSegmentRelay.playlistWait = const Duration(milliseconds: 100);
+    addTearDown(() => HlsSegmentRelay.playlistWait = wait);
+    upstream.playlistDelay = const Duration(milliseconds: 500);
+    var local = await HlsSegmentRelay.instance.register("${upstream.url}?first=1");
+    expect(await _get(local), contains("#EXT-X-MEDIA-SEQUENCE:100"));
   });
 
   test('主列表：原样转交，地址改成绝对地址', () async {

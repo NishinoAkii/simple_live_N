@@ -259,9 +259,20 @@ void main() {
     Map quality(String name, String key, int level, {String vCodec = '264'}) =>
         {'name': name, 'sdk_key': key, 'level': level, 'v_codec': vCodec};
 
+    // 键的顺序和抖音返回的一样：FULL_HD1、HD1、SD1、SD2
     Map streamUrl({String originCodec = 'h264'}) => {
-      'flv_pull_url': {'FULL_HD1': flv('uhd'), 'HD1': flv('hd')},
-      'hls_pull_url_map': {'FULL_HD1': hls('uhd'), 'HD1': hls('hd')},
+      'flv_pull_url': {
+        'FULL_HD1': flv('uhd'),
+        'HD1': flv('hd'),
+        'SD1': flv('ld'),
+        'SD2': flv('sd'),
+      },
+      'hls_pull_url_map': {
+        'FULL_HD1': hls('uhd'),
+        'HD1': hls('hd'),
+        'SD1': hls('ld'),
+        'SD2': hls('sd'),
+      },
       'live_core_sdk_data': {
         'pull_data': {
           'options': {
@@ -303,27 +314,147 @@ void main() {
     });
 
     test('stream_data: HEVC quality falls back to the best H.264 one', () {
+      String? served;
+      bool? hevc;
       expect(
         parseDouyinHlsUrls(
           streamUrl(originCodec: 'h265'),
           quality: '原画',
           level: 5,
+          served: (name, isHevc) {
+            served = name;
+            hevc = isHevc;
+          },
         ),
         [hls('uhd')],
       );
+      expect(served, '蓝光');
+      expect(hevc, isTrue);
+      served = null;
+      parseDouyinHlsUrls(
+        streamUrl(),
+        quality: '原画',
+        level: 5,
+        served: (name, isHevc) => served = name,
+      );
+      expect(served, isNull);
+    });
+
+    test('stream_data: H.264 quality without HLS is not called HEVC', () {
+      var data = streamUrl();
+      var pullData = data['live_core_sdk_data']['pull_data'] as Map;
+      var streamData = json.decode(pullData['stream_data']) as Map;
+      (streamData['data']['sd']['main'] as Map)['hls'] = '';
+      pullData['stream_data'] = json.encode(streamData);
+      String? served;
+      bool? hevc;
+      expect(
+        parseDouyinHlsUrls(
+          data,
+          quality: '高清',
+          level: 2,
+          served: (name, isHevc) {
+            served = name;
+            hevc = isHevc;
+          },
+        ),
+        [hls('or4')],
+      );
+      expect(served, '原画');
+      expect(hevc, isFalse);
+    });
+
+    test('without stream_data json: HEVC quality falls back by name', () {
+      // 按名称取地址时也看 v_codec，HEVC 的 TS HLS 不交给 AVPlayer
+      var data = streamUrl();
+      var pullData = data['live_core_sdk_data']['pull_data'] as Map;
+      pullData['stream_data'] = r'$13';
+      var qualities = pullData['options']['qualities'] as List;
+      (qualities[2] as Map)['v_codec'] = '265';
+      String? served;
+      bool? hevc;
+      expect(
+        parseDouyinHlsUrls(
+          data,
+          quality: '蓝光',
+          level: 4,
+          served: (name, isHevc) {
+            served = name;
+            hevc = isHevc;
+          },
+        ),
+        [hls('sd')],
+      );
+      // 原画不在表里，H.264 里有 HLS 的最高一档是高清
+      expect(served, '高清');
+      expect(hevc, isTrue);
+      // H.264 的一档照旧按名称取
+      served = null;
+      expect(
+        parseDouyinHlsUrls(
+          data,
+          quality: '标清',
+          level: 1,
+          served: (name, isHevc) => served = name,
+        ),
+        [hls('ld')],
+      );
+      expect(served, isNull);
+    });
+
+    test('every tier HEVC: empty list and hevcOnly is called', () {
+      for (var asJson in [true, false]) {
+        var data = streamUrl(originCodec: 'h265');
+        var pullData = data['live_core_sdk_data']['pull_data'] as Map;
+        if (!asJson) {
+          pullData['stream_data'] = r'$13';
+        }
+        for (var q in pullData['options']['qualities'] as List) {
+          (q as Map)['v_codec'] = '265';
+        }
+        var hevcOnly = 0;
+        String? served;
+        expect(
+          parseDouyinHlsUrls(
+            data,
+            quality: '高清',
+            level: 2,
+            served: (name, isHevc) => served = name,
+            hevcOnly: () => hevcOnly++,
+          ),
+          [],
+        );
+        expect(hevcOnly, 1, reason: 'json $asJson');
+        expect(served, isNull);
+      }
+      // 有 H.264 的一档可改用时不调用
+      var hevcOnly = 0;
+      parseDouyinHlsUrls(
+        streamUrl(originCodec: 'h265'),
+        quality: '原画',
+        level: 5,
+        hevcOnly: () => hevcOnly++,
+      );
+      expect(hevcOnly, 0);
     });
 
     test('stream_data: unknown quality gives an empty list', () {
       expect(parseDouyinHlsUrls(streamUrl(), quality: '杜比', level: 9), []);
     });
 
-    test('without stream_data json: hls_pull_url_map by level', () {
+    test('without stream_data json: hls_pull_url_map by name', () {
       var data = streamUrl();
-      (data['live_core_sdk_data']['pull_data'] as Map)['stream_data'] = '';
-      // 和 flv_pull_url 一样：第 length - level 个
-      expect(parseDouyinHlsUrls(data, quality: '蓝光', level: 2), [hls('uhd')]);
-      expect(parseDouyinHlsUrls(data, quality: '高清', level: 1), [hls('hd')]);
-      expect(parseDouyinHlsUrls(data, quality: '标清', level: 3), []);
+      (data['live_core_sdk_data']['pull_data'] as Map)['stream_data'] = r'$13';
+      // 按名称对应的键取，和表里的顺序、等级无关
+      expect(parseDouyinHlsUrls(data, quality: '蓝光', level: 4), [hls('uhd')]);
+      expect(parseDouyinHlsUrls(data, quality: '高清', level: 2), [hls('sd')]);
+      expect(parseDouyinHlsUrls(data, quality: '标清', level: 1), [hls('ld')]);
+      // 原画不在表里，也没有顶层的源流地址
+      expect(parseDouyinHlsUrls(data, quality: '原画', level: 5), []);
+      data['hls_pull_url'] = hls('or4');
+      expect(parseDouyinHlsUrls(data, quality: '原画', level: 5), [
+        hls('or4'),
+      ]);
     });
 
     test('offline room data gives an empty list', () {

@@ -13,11 +13,17 @@ bool isHlsPlayUrl(String url) {
   return path.endsWith(".m3u8") || path.contains("/hls_playlist/");
 }
 
-/// 只保留 [play] 里的 HLS 地址（顺序和请求头不变），给 AVPlayer 用；一个都没有时返回 null
+/// 只保留 [play] 里的 HLS 地址（顺序、请求头和实际清晰度不变），给 AVPlayer 用；
+/// 一个都没有时返回 null
 LivePlayUrl? hlsOnlyPlayUrl(LivePlayUrl play) {
   var urls = play.urls.where(isHlsPlayUrl).toList();
   if (urls.isEmpty) {
     return null;
   }
-  return LivePlayUrl(urls: urls, headers: play.headers);
+  return LivePlayUrl(
+    urls: urls,
+    headers: play.headers,
+    servedQuality: play.servedQuality,
+    servedNote: play.servedNote,
+  );
 }

@@ -205,6 +205,24 @@ class SettingsPage extends GetView<SettingsController> {
             },
           ),
         ),
+        AppStyle.vGap24,
+        Obx(
+          () => SettingsItemWidget(
+            foucsNode: controller.playWithLoginFocusNode,
+            autofocus: controller.playWithLoginFocusNode.isFoucsed.value,
+            title: "播放时使用登录账号",
+            subtitle: "开启时按登录账号获取清晰度和播放地址，可观看需登录的清晰度。"
+                "关闭后按游客获取，弹幕仍使用登录账号",
+            items: const {
+              0: "关",
+              1: "开",
+            },
+            value: AppSettingsController.instance.playWithLogin.value ? 1 : 0,
+            onChanged: (e) {
+              AppSettingsController.instance.setPlayWithLogin(e == 1);
+            },
+          ),
+        ),
       ],
     );
   }

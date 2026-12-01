@@ -26,6 +26,11 @@ https://example.com/audio.m3u8
       expect(variants.first.id, '1080p60');
       expect(variants[1].url, 'https://cdn.example.com/a/480p/index.m3u8');
       expect(variants.last.audioOnly, isTrue);
+      // 没有 IVS-VARIANT-SOURCE 时，VIDEO 组 chunked 是源画
+      expect(variants.map((e) => e.source), [true, false, false]);
+      expect(variants.first.sourceMarked, isFalse);
+      expect(variants.first.frameRate, 60);
+      expect(variants[1].shortSide, 480);
     });
   });
 
