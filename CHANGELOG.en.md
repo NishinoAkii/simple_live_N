@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.27.9 (12709)
+
+### Improved
+
+- When the selected line cannot be opened, the next line is played directly instead of showing "Reconnecting", and a notice appears once in the chat (for example "Line 1 could not be played. Switched to line 2"). Reconnection after a stream drop starts from the line that last played, and lines that could not be opened are tried last.
+
+### Fixed
+
+- Windows: after a screen with a slider (such as Danmaku settings or the volume control) had been opened, clicking the window could make the app crash. Flutter 3.50 sends accessibility updates from such screens that the Windows engine rejects, and programs that look up screen elements on each click (screen readers, input methods, translation tools) then hit a null pointer in the engine. Accessibility updates are now made complete before they reach the engine, and the engine's hit test has an added null check.
+
 ## 1.27.8 (12708)
 
 ### New

@@ -38,6 +38,7 @@ import 'package:simple_live_app/modules/live_room/live_room_tabs.dart';
 import 'package:simple_live_app/modules/live_room/rank/live_rank_state.dart';
 import 'package:simple_live_app/modules/live_room/room_notice.dart';
 import 'package:simple_live_app/modules/live_room/player/danmaku_pacer.dart';
+import 'package:simple_live_app/modules/live_room/player/line_failover.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/picture_guard.dart';
 import 'package:simple_live_app/modules/live_room/player/progress_watch.dart';
@@ -745,6 +746,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     // 还没读完的上一次加载作废，只有这一次的接着连弹幕、拉流
     _roomGeneration++;
     resetPlaybackRecovery();
+    lineMemory.clear();
     _resetPictureFixes();
     //messages.clear();
     clearSuperChats();
@@ -1539,6 +1541,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     currentLineInfo.value = "线路{p}".tf({"p": currentLineIndex + 1});
     //重置错误次数
     mediaErrorRetryCount = 0;
+    // 自己换了清晰度：之前哪条线路打不开不再算
+    if (manual) {
+      lineMemory.clear();
+    }
     initPlaylist();
     return true;
   }
@@ -1631,11 +1637,16 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     showServed(asked, event.servedQuality, event.servedNote);
   }
 
-  void changePlayLine(int index) {
+  /// 换到第 [index] 条线路。[manual] 是用户自己选的（花屏时自动换的不是）
+  void changePlayLine(int index, {bool manual = true}) {
     currentLineIndex = index;
     //重置错误次数
     mediaErrorRetryCount = 0;
     resetPlaybackRecovery();
+    // 自己选的线路：之前哪条打不开不再算
+    if (manual) {
+      lineMemory.clear();
+    }
     setPlayer();
   }
 
@@ -1709,6 +1720,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     if (isClosed || generation != _roomGeneration) {
       return;
     }
+    // 在打开之前记：打开以后紧接着报的错要算在这个列表上
+    startLineRound([for (var media in mediaList) media.uri], startIndex);
     await player.open(Playlist(mediaList, index: startIndex));
     _pictureGuard.opened();
   }
@@ -1721,6 +1734,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       await StreamTuning.apply(player, [playUrls[currentLineIndex]]);
     }
 
+    _startLineRound(currentLineIndex);
     await player.jump(currentLineIndex);
     _pictureGuard.opened();
   }
@@ -1735,11 +1749,140 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void mediaError(String error) {
     super.mediaError(error);
     Log.d("播放失败：$error");
+    if (_tryNextLine(error)) {
+      return;
+    }
     recoverPlayback("播放出错".t);
   }
 
   /// 兼容旧的重试计数，手动切换线路/清晰度时清零
   int mediaErrorRetryCount = 0;
+
+  // ---- 无缝换线路（见 line_failover.dart） ----
+
+  /// 这次打开的播放列表里各条线路的情况
+  @visibleForTesting
+  final LineRound lineRound = LineRound();
+
+  /// 这个直播间里各条线路的情况，断流重连按它选线路
+  @visibleForTesting
+  final LineMemory lineMemory = LineMemory();
+
+  /// 交给播放器的这个列表的地址（在列表里换线路时接着用）
+  List<String> _playlistAddresses = const [];
+
+  /// 打开、换线路、重置时加一：换线路的中途又打开了别的，就不再跳
+  int _lineRoundId = 0;
+
+  /// 还没播起来的线路报了别的错：等 mpv 报打不开（连不上时它紧接着就报），没报再重连
+  Timer? _lineWaitTimer;
+  static const Duration kLineVerdictWait = Duration(seconds: 1);
+
+  /// 线路记的是哪个直播间的哪一档
+  String get _lineKey => "${site.id}|$roomId|$_pickedQuality";
+
+  /// 要打开播放列表 [addresses]（交给播放器的地址，mpv 报打不开时写的就是它），
+  /// 从第 [start] 条开始：打不开的一条直接换下一条
+  @visibleForTesting
+  void startLineRound(List<String> addresses, int start) {
+    _playlistAddresses = addresses;
+    lineMemory.useFor(_lineKey);
+    _startLineRound(start);
+  }
+
+  void _startLineRound(int start) {
+    _lineRoundId++;
+    _lineWaitTimer?.cancel();
+    lineRound.open(_playlistAddresses, start);
+  }
+
+  void _resetLineRound() {
+    _lineRoundId++;
+    _lineWaitTimer?.cancel();
+    lineRound.reset();
+  }
+
+  /// 播放出错时先看能不能换线路：现在这条还没播起来就打不开、列表里还有没试过的，
+  /// 直接播下一条，不走断流重连。返回 false 时照原来重连
+  bool _tryNextLine(String error) {
+    if (isClosed ||
+        _recovering ||
+        livePause.paused.value ||
+        (iosPip?.mpvSuspended ?? false) ||
+        !liveStatus.value) {
+      return false;
+    }
+    var verdict = lineRound.onError(error);
+    if (verdict.from >= 0 && verdict.action != LineAction.ignore) {
+      lineMemory.failed(verdict.from);
+    }
+    switch (verdict.action) {
+      case LineAction.recover:
+        return false;
+      case LineAction.ignore:
+        return true;
+      case LineAction.wait:
+        _waitLineVerdict();
+        return true;
+      case LineAction.next:
+      case LineAction.jump:
+        _lineWaitTimer?.cancel();
+        Log.w("线路${verdict.from + 1}打不开，换到线路${verdict.to + 1}");
+        unawaited(_switchLine(
+          verdict.from,
+          verdict.to,
+          jump: verdict.action == LineAction.jump,
+        ));
+        return true;
+    }
+  }
+
+  void _waitLineVerdict() {
+    if (_lineWaitTimer?.isActive ?? false) {
+      return;
+    }
+    _lineWaitTimer = Timer(kLineVerdictWait, () {
+      if (!isClosed) {
+        recoverPlayback("播放出错".t);
+      }
+    });
+  }
+
+  /// 第 [from] 条打不开，换到第 [to] 条。[jump] 为 false 时 mpv 已经自己接着播它
+  Future<void> _switchLine(int from, int to, {required bool jump}) async {
+    var id = _lineRoundId;
+    currentLineIndex = to;
+    currentLineInfo.value = "线路{p}".tf({"p": to + 1});
+    errorMsg.value = "";
+    _pictureGuard.opened();
+    // FLV、HLS 的网络参数不同（B 站两种都有）：换到另一种时照它设
+    if (from < playUrls.length &&
+        to < playUrls.length &&
+        StreamTuning.isSegmented(playUrls[from]) !=
+            StreamTuning.isSegmented(playUrls[to])) {
+      await StreamTuning.apply(player, [playUrls[to]]);
+    }
+    if (jump && !isClosed && id == _lineRoundId) {
+      await player.jump(to);
+    }
+  }
+
+  /// 播放器报缓冲状态：这次打开的线路播起来了就记下；前面有打不开的，在聊天区说一句
+  @visibleForTesting
+  void noteLineBuffering(bool buffering) {
+    if (isClosed || !lineRound.onBuffering(buffering)) {
+      return;
+    }
+    var line = lineRound.current;
+    lineMemory.played(line);
+    var skipped = lineRound.takeSkipped();
+    if (skipped.isNotEmpty) {
+      addSysMsg("线路{lines} 无法播放，已换到线路{p}".tf({
+        "lines": skipped.map((e) => e + 1).join("、".t),
+        "p": line + 1,
+      }));
+    }
+  }
 
   /// 断流恢复
   ///
@@ -1818,6 +1961,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void initPlaybackWatchdog() {
     _progressTimer = Timer.periodic(kProgressCheck, (_) => checkProgress());
     _bufferingSubscription = player.stream.buffering.listen((buffering) {
+      noteLineBuffering(buffering);
       if (buffering) {
         _stableTimer?.cancel();
         _armStallTimer(kStallTimeout, DateTime.now());
@@ -1843,6 +1987,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _stallTimer?.cancel();
     _stableTimer?.cancel();
     _progressWatch.reset();
+    // 原来的列表不再换线路；接着播的都会重新打开或重新选线路
+    _resetLineRound();
   }
 
   void disposePlaybackWatchdog() {
@@ -1850,6 +1996,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _stallTimer?.cancel();
     _stableTimer?.cancel();
     _progressTimer?.cancel();
+    _lineWaitTimer?.cancel();
   }
 
   /// 看一次播放时间（[ProgressWatch]）：在播、时间却一直不走，就当卡住了重新连接
@@ -1900,6 +2047,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _recovering = true;
     _stallTimer?.cancel();
     _stableTimer?.cancel();
+    _lineWaitTimer?.cancel();
     var generation = _recoverGeneration;
     // 重连的时候用户换了清晰度：换成了，initPlaylist 让这次重连作废；
     // 没换成（取不到地址），重连照旧进行，不能停在这里
@@ -1966,8 +2114,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           qualites.value = freshQualities;
           currentQuality = index;
           applyPlayUrl(playUrl, freshQualities[index]);
-          // 连续失败时轮换线路
-          currentLineIndex = (attempt - 1) % playUrl.urls.length;
+          // 连续失败时轮换线路：从上次播起来的那条开始，打不开过的排在最后
+          lineMemory.useFor(_lineKey);
+          currentLineIndex = lineMemory.pick(attempt, playUrl.urls.length);
           await openPlaylist(startIndex: currentLineIndex);
           return;
         } catch (e) {
@@ -2063,7 +2212,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       case PictureFix.nextLine:
         var next = (line + 1) % playUrls.length;
         addSysMsg("画面还是花屏，换到线路{p}".tf({"p": next + 1}));
-        changePlayLine(next);
+        changePlayLine(next, manual: false);
       case PictureFix.giveUp:
         // 只提示一次；之后一直花屏也不再折腾
         if (PictureGuard.fixFor(
@@ -3285,6 +3434,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     // 清除全部消息
     resetPlaybackRecovery();
+    lineMemory.clear();
+    _playlistAddresses = const [];
     _resetPictureFixes();
     liveDanmaku.stop();
     _chatPacer.clear();

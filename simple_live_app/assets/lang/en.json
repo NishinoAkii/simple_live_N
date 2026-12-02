@@ -695,6 +695,7 @@
  "画面花屏": "Picture broke up",
  "画面还是花屏，这个窗口改用软件解码": "Picture still broken. This window now uses software decoding",
  "画面还是花屏，换到线路{p}": "Picture still broken. Switched to line {p}",
+ "线路{lines} 无法播放，已换到线路{p}": "Line {lines} could not be played. Switched to line {p}",
  "画面一直花屏，重新拉流、换线路、软件解码都没用，可能是直播源本身的问题": "The picture keeps breaking up. Reloading, other lines and software decoding did not help, so the stream itself may be broken",
  "只对这个窗口这次观看有效，画面花屏时可以关掉试试": "Only for this window, until it closes. Try turning it off if the picture breaks up",
  "格式": "Format",

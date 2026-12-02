@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "a11y_guard.h"
 #include "d3d_guard.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -154,6 +155,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // presents frames while its other thread uploads images on the same
   // Direct3D device. This has to run before the engine creates that device.
   InstallD3DGuard();
+  // The engine's accessibility hit test lacks a null check; see
+  // a11y_guard.cpp.
+  InstallA11yGuard();
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);

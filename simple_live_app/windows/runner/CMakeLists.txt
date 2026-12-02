@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "capture_channel.cpp"
   "capture_clipboard.cpp"
   "capture_util.cpp"
+  "a11y_guard.cpp"
   "d3d_guard.cpp"
   "flutter_window.cpp"
   "main.cpp"

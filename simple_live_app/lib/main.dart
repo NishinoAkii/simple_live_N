@@ -13,6 +13,7 @@ import 'package:logger/logger.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:simple_live_app/app/a11y_guard.dart';
 import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/desktop_page_transition.dart';
@@ -23,6 +24,7 @@ import 'package:simple_live_app/app/multi_window/multi_window.dart';
 import 'package:simple_live_app/app/multi_window/multi_window_widgets.dart';
 import 'package:simple_live_app/app/multi_window/window_layout.dart';
 import 'package:simple_live_app/app/player_lock.dart';
+import 'package:simple_live_app/app/semantics_fix.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/app/utils/listen_fourth_button.dart';
 import 'package:simple_live_app/app/window_memory.dart';
@@ -62,6 +64,9 @@ import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 
 void main(List<String> args) async {
+  // Windows：引擎收到的语义更新要先整理成完整的树，否则无障碍树会坏掉，点击时可能闪退。
+  // 要赶在 WidgetsFlutterBinding.ensureInitialized() 之前
+  SemanticsFix.install();
   WidgetsFlutterBinding.ensureInitialized();
   // 图片缓存默认最多 1000 张、100 MB；封面和头像都按显示大小解码了，留 300 张、64 MB 足够，
   // 长时间挂着少占内存
@@ -305,6 +310,7 @@ Future initServices() async {
 
   initCoreLog();
   logD3DGuard();
+  A11yGuard.start();
 }
 
 /// Windows：启动时记一行 Direct3D 多线程保护有没有开启。它是在 windows/runner/d3d_guard.cpp
