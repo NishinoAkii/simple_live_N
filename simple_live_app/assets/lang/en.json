@@ -2101,5 +2101,7 @@
  "窗口组成贴靠分组时生效。使用系统未公开的窗口属性，系统更新后可能失效": "Applies while the windows are in a snap group. Uses an undocumented window property that a Windows update may break",
  "隐藏多开窗口": "Hide extra windows",
  "只显示分组": "Group only",
- "证书校验没有通过，常见原因是 DNS 被污染，请检查代理的 DNS 设置": "The certificate check failed. This is usually caused by DNS pollution; check your proxy's DNS settings"
+ "证书校验没有通过，常见原因是 DNS 被污染，请检查代理的 DNS 设置": "The certificate check failed. This is usually caused by DNS pollution; check your proxy's DNS settings",
+ "榜单名次": "Ranking positions",
+ "榜单已更新，这个人不在榜上了": "The ranking has been updated and this person is no longer on it"
 }

@@ -100,14 +100,21 @@ class LiveBadgeChips extends StatelessWidget {
 
   /// 粉丝牌：和平台上一样用牌子的颜色做底、白字，等级放在右边的浅色格子里。
   /// 自带底色，深色和浅色主题下都看得清（原来是深色的字直接写在页面上，
-  /// 高等级的深紫、深蓝牌子在深色主题下几乎看不见）
+  /// 高等级的深紫、深蓝牌子在深色主题下几乎看不见）。
+  /// 平台给了描边颜色的（斗鱼高等级的金边）照着描；给了小图标的（斗鱼少数直播间
+  /// 有自己的）放在牌子名前面
   static Widget _medal(LiveBadge b, double fontSize, bool dark) {
     var fill = colorOf(b);
     var onFill = fill.computeLuminance() > 0.55 ? Colors.black87 : Colors.white;
+    var rim = b.rim;
     // 很深的牌子在深色页面上和背景混在一起，描一圈提亮的边
-    var edge = dark && fill.computeLuminance() < 0.12
+    var edge = rim != null && rim != 0
+        ? Color(0xff000000 | rim)
+        : dark && fill.computeLuminance() < 0.12
         ? readableColor(fill, dark: true, minContrast: 3)
         : fill;
+    var head = b.head;
+    var hasHead = head != null && head.isNotEmpty;
     var level = b.level;
     return Container(
       decoration: BoxDecoration(
@@ -118,8 +125,18 @@ class LiveBadgeChips extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (hasHead)
+            Padding(
+              padding: const EdgeInsets.only(left: 3),
+              child: NetImage(
+                head,
+                width: fontSize + 4,
+                height: fontSize + 4,
+                fit: BoxFit.contain,
+              ),
+            ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            padding: EdgeInsets.fromLTRB(hasHead ? 3 : 5, 1, 5, 1),
             child: Text(
               labelOf(b),
               style: TextStyle(fontSize: fontSize, color: onFill, height: 1.3),

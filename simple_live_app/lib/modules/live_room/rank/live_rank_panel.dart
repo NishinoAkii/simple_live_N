@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/utils.dart';
@@ -14,7 +16,8 @@ import 'package:simple_live_core/simple_live_core.dart';
 /// 榜单种类、筛选和刷新是半透明的小按钮，浮在列表上面（和礼物页的按钮一样），
 /// 列表从按钮下面排起、往上滚时从下面穿过；更新时间和说明跟着列表滚。
 /// 前三名是领奖台，后面一行一个人。点一个人打开用户卡片。
-class LiveRankPanel extends StatelessWidget {
+/// 从用户卡片的“榜单名次”打开时（[LiveRankState.focus]），滚到那个人并标出来
+class LiveRankPanel extends StatefulWidget {
   final LiveRankState state;
 
   /// 点一个人
@@ -43,6 +46,33 @@ class LiveRankPanel extends StatelessWidget {
     return score == null ? "" : Utils.compactNumber(score);
   }
 
+  /// 要找的人已经不在榜单上时的提示（测试里换掉）
+  static void Function(String text) toast = SmartDialog.showToast;
+
+  /// 测试用：现在的时间
+  static DateTime Function() now = DateTime.now;
+
+  @override
+  State<LiveRankPanel> createState() => _LiveRankPanelState();
+}
+
+class _LiveRankPanelState extends State<LiveRankPanel> {
+  final _scroll = ScrollController();
+
+  /// 第四名以后的列表，滚到某一行时用它找那一行的位置
+  final _listKey = GlobalKey();
+
+  /// 这个面板已经处理过的定位（[LiveRankFocus.seq]）
+  int _handledSeq = -1;
+
+  LiveRankState get state => widget.state;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Obx(() {
@@ -54,6 +84,9 @@ class LiveRankPanel extends StatelessWidget {
       var ready = state.ready();
       var board = state.current;
       var data = state.currentData;
+      var focus = state.focus.value;
+      var target = focus?.boardId == board.id ? focus : null;
+      var list = state.visible;
       if (ready &&
           data.updatedAt == null &&
           data.error == null &&
@@ -62,18 +95,20 @@ class LiveRankPanel extends StatelessWidget {
         WidgetsBinding.instance
             .addPostFrameCallback((_) => state.ensureLoaded());
       }
+      _seekLater(target, data, list);
       // 按钮浮在上面；列表一开始从按钮下面排起，不会被盖住
       return FloatingHeader(
         header: LiveRankHeader(
           state: state,
           board: board,
           data: data,
-          leading: leading,
+          leading: widget.leading,
         ),
         body: (context, top) => RefreshIndicator(
           edgeOffset: top + 12,
           onRefresh: state.refresh,
           child: CustomScrollView(
+            controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               // 比按钮多留一点空：静止时第一行离按钮远一些
@@ -81,12 +116,101 @@ class LiveRankPanel extends StatelessWidget {
               SliverToBoxAdapter(
                 child: LiveRankInfo(board: board, data: data),
               ),
-              ..._body(context, data),
+              ..._body(context, data, list, target),
             ],
           ),
         ),
       );
     });
+  }
+
+  /// 要找的人所在的榜单读到以后滚过去（每个面板只滚一次；要求过了一会儿再打开的
+  /// 只标出来，不滚）；榜单刷新后他已经不在上面时提示一次
+  void _seekLater(
+    LiveRankFocus? target,
+    LiveRankData data,
+    List<LiveRankItem> list,
+  ) {
+    if (target == null ||
+        target.seq == _handledSeq ||
+        data.loading ||
+        data.updatedAt == null) {
+      return;
+    }
+    _handledSeq = target.seq;
+    if (!target.fresh(LiveRankPanel.now())) {
+      return;
+    }
+    var index = list.indexWhere(target.matches);
+    if (index < 0) {
+      if (state.missed(target)) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => LiveRankPanel.toast("榜单已更新，这个人不在榜上了".t),
+        );
+      }
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _seek(index, 0));
+  }
+
+  /// 滚到榜单上第 [index] 个人（[LiveRankState.visible] 里的位置）。前三名在领奖台上，
+  /// 回到顶上；后面的一行一行按需排出来，没排出来时按已排出的行高估一个位置跳过去，
+  /// 下一帧再看，排出来以后把那一行放到中间
+  void _seek(int index, int tries) {
+    if (!mounted || !_scroll.hasClients) {
+      return;
+    }
+    var position = _scroll.position;
+    if (index < 3) {
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    var row = index - 3;
+    var sliver = _listKey.currentContext?.findRenderObject();
+    if (sliver is! RenderSliverMultiBoxAdaptor || tries > 8) {
+      return;
+    }
+    var base = sliver.constraints.precedingScrollExtent;
+    double clamp(double value) =>
+        value.clamp(position.minScrollExtent, position.maxScrollExtent);
+    var first = sliver.firstChild;
+    var last = sliver.lastChild;
+    if (first == null || last == null) {
+      position.jumpTo(clamp(base));
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _seek(index, tries + 1));
+      return;
+    }
+    for (RenderBox? child = first; child != null;
+        child = sliver.childAfter(child)) {
+      if (sliver.indexOf(child) == row) {
+        var offset = base +
+            (sliver.childScrollOffset(child) ?? 0) -
+            (position.viewportDimension - child.size.height) / 2;
+        _scroll.animateTo(
+          clamp(offset),
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+        return;
+      }
+    }
+    var firstIndex = sliver.indexOf(first);
+    var lastIndex = sliver.indexOf(last);
+    var start = sliver.childScrollOffset(first) ?? 0;
+    var end = (sliver.childScrollOffset(last) ?? start) + last.size.height;
+    var height = (end - start) / (lastIndex - firstIndex + 1);
+    var guess = base +
+        start +
+        (row - firstIndex) * height -
+        position.viewportDimension / 2;
+    position.jumpTo(clamp(guess));
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _seek(index, tries + 1));
   }
 
   List<Widget> _message(List<Widget> children) => [
@@ -102,7 +226,12 @@ class LiveRankPanel extends StatelessWidget {
         ),
       ];
 
-  List<Widget> _body(BuildContext context, LiveRankData data) {
+  List<Widget> _body(
+    BuildContext context,
+    LiveRankData data,
+    List<LiveRankItem> list,
+    LiveRankFocus? target,
+  ) {
     var grey = TextStyle(color: Theme.of(context).hintColor);
     if (data.items.isEmpty) {
       if (data.loading || data.updatedAt == null && data.error == null) {
@@ -131,7 +260,6 @@ class LiveRankPanel extends StatelessWidget {
         Text("榜单上还没有人".t, textAlign: TextAlign.center, style: grey),
       ]);
     }
-    var list = state.visible;
     var rest = list.skip(3).toList();
     return [
       const SliverToBoxAdapter(child: SizedBox(height: 8)),
@@ -154,14 +282,20 @@ class LiveRankPanel extends StatelessWidget {
         ])
       else ...[
         SliverToBoxAdapter(
-          child: RankPodium(items: list.take(3).toList(), onTap: onTapItem),
+          child: RankPodium(
+            items: list.take(3).toList(),
+            onTap: widget.onTapItem,
+            highlight: target?.matches,
+          ),
         ),
         SliverList.builder(
+          key: _listKey,
           itemCount: rest.length,
           itemBuilder: (_, i) => RankRow(
             rest[i],
-            remark: remarkOf?.call(rest[i]),
-            onTap: () => onTapItem(rest[i]),
+            remark: widget.remarkOf?.call(rest[i]),
+            highlight: target?.matches(rest[i]) ?? false,
+            onTap: () => widget.onTapItem(rest[i]),
           ),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 16)),
@@ -372,7 +506,15 @@ class LiveRankInfo extends StatelessWidget {
 class RankPodium extends StatelessWidget {
   final List<LiveRankItem> items;
   final void Function(LiveRankItem item) onTap;
-  const RankPodium({required this.items, required this.onTap, super.key});
+
+  /// 要标出来的人（从用户卡片的“榜单名次”打开时），没有时为 null
+  final bool Function(LiveRankItem item)? highlight;
+  const RankPodium({
+    required this.items,
+    required this.onTap,
+    this.highlight,
+    super.key,
+  });
 
   static const _colors = [
     Color(0xffe8a92e), // 金
@@ -406,178 +548,201 @@ class RankPodium extends StatelessWidget {
     var color = _colors[place];
     var size = place == 0 ? 56.0 : 44.0;
     var score = LiveRankPanel.scoreTextOf(item);
-    return InkWell(
+    var marked = highlight?.call(item) ?? false;
+    return Ink(
       key: ValueKey("rank_podium_$place"),
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => onTap(item),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: color, width: 2),
+      decoration: BoxDecoration(
+        color: marked ? rankHighlightColor(context) : null,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => onTap(item),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color, width: 2),
+                ),
+                child: ClipOval(
+                  child: NetImage(item.face, width: size, height: size),
+                ),
               ),
-              child: ClipOval(
-                child: NetImage(item.face, width: size, height: size),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              item.userName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            if (score.isNotEmpty)
+              const SizedBox(height: 4),
               Text(
-                score,
+                item.userName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style:
-                    TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
-            const SizedBox(height: 4),
-            Container(
-              height: _heights[place],
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: color.withAlpha(60),
-                border: Border(top: BorderSide(color: color, width: 2)),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(4),
+              if (score.isNotEmpty)
+                Text(
+                  score,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                ),
+              const SizedBox(height: 4),
+              Container(
+                height: _heights[place],
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: color.withAlpha(60),
+                  border: Border(top: BorderSide(color: color, width: 2)),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(4),
+                  ),
+                ),
+                child: Text(
+                  "${item.rank}",
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                    height: 1,
+                  ),
                 ),
               ),
-              child: Text(
-                "${item.rank}",
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: color,
-                  height: 1,
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
+/// 榜单上标出要找的人用的底色
+Color rankHighlightColor(BuildContext context) =>
+    Theme.of(context).colorScheme.primary.withAlpha(46);
+
 /// 第四名以后的一行：“名次 头像 名字（备注）/ 牌子   分数 / 说明”
 class RankRow extends StatelessWidget {
   final LiveRankItem item;
   final String? remark;
   final VoidCallback? onTap;
-  const RankRow(this.item, {this.remark, this.onTap, super.key});
+
+  /// 标出这一行（从用户卡片的“榜单名次”打开时要找的人）
+  final bool highlight;
+  const RankRow(
+    this.item, {
+    this.remark,
+    this.onTap,
+    this.highlight = false,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
     var grey = Theme.of(context).hintColor;
     var score = LiveRankPanel.scoreTextOf(item);
     var badges = item.badges.take(3).toList();
-    return InkWell(
+    return Ink(
       key: ValueKey("rank_row_${item.rank}_${item.userId ?? item.userName}"),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 32,
-              child: Text(
-                "${item.rank}",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: grey,
-                  fontWeight: FontWeight.bold,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+      color: highlight ? rankHighlightColor(context) : null,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 32,
+                child: Text(
+                  "${item.rank}",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: grey,
+                    fontWeight: FontWeight.bold,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 6),
-            ClipOval(child: NetImage(item.face, width: 36, height: 36)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: item.userName,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        if (remark != null)
-                          TextSpan(
-                            text: " ($remark)",
-                            style: TextStyle(color: grey),
-                          ),
-                      ],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (badges.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      // 一行放下：太长时整行缩小，不换行也不超出
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (var i = 0; i < badges.length; i++)
-                              Padding(
-                                padding: EdgeInsets.only(left: i == 0 ? 0 : 4),
-                                child: LiveBadgeChips.chip(
-                                  badges[i],
-                                  fontSize: 11,
-                                  dark: Theme.of(context).brightness ==
-                                      Brightness.dark,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (score.isNotEmpty || item.detail != null) ...[
-              const SizedBox(width: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
+              const SizedBox(width: 6),
+              ClipOval(child: NetImage(item.face, width: 36, height: 36)),
+              const SizedBox(width: 10),
+              Expanded(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (score.isNotEmpty)
-                      Text(
-                        score,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: item.userName,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          if (remark != null)
+                            TextSpan(
+                              text: " ($remark)",
+                              style: TextStyle(color: grey),
+                            ),
+                        ],
                       ),
-                    if (item.detail case var detail?)
-                      Text(
-                        detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: grey),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (badges.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        // 一行放下：太长时整行缩小，不换行也不超出
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < badges.length; i++)
+                                Padding(
+                                  padding: EdgeInsets.only(left: i == 0 ? 0 : 4),
+                                  child: LiveBadgeChips.chip(
+                                    badges[i],
+                                    fontSize: 11,
+                                    dark: Theme.of(context).brightness ==
+                                        Brightness.dark,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                   ],
                 ),
               ),
+              if (score.isNotEmpty || item.detail != null) ...[
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 120),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (score.isNotEmpty)
+                        Text(
+                          score,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      if (item.detail case var detail?)
+                        Text(
+                          detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: grey),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

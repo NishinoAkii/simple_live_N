@@ -23,8 +23,41 @@ class ChatUserCardAction {
   const ChatUserCardAction(this.icon, this.title, this.onTap);
 }
 
-/// 卡片的层级：第一级是原来的操作，屏蔽是第二级，自定义时间是第三级；备注单独一级
-enum ChatUserCardLevel { main, block, customTime, remark }
+/// “榜单名次”第二级里的一项：这个人在一个榜单上的名次，点了先关卡片再打开那个榜单
+class ChatUserRankSpot {
+  /// 如“在线贡献榜第 3 名”
+  final String title;
+
+  /// 第一级那一行下面的短写法，如“贡献榜第 3 名”
+  final String short;
+
+  /// 分数和说明，如“贡献值 1.2万”，没有时为 null
+  final String? subtitle;
+
+  final VoidCallback onTap;
+
+  const ChatUserRankSpot({
+    required this.title,
+    required this.short,
+    this.subtitle,
+    required this.onTap,
+  });
+}
+
+/// 卡片上的“榜单名次 ›”：这个人在榜单上时才有这一行，点了在第二级列出在哪些榜单上
+class ChatUserRanks {
+  /// 现在在哪些榜单上，按榜单的顺序。在 Obx 里调用，里面要读到榜单变化时会变的值
+  final List<ChatUserRankSpot> Function() spots;
+
+  /// 卡片打开后调一次：还没读过的榜单读一次（读到以后 [spots] 跟着变）
+  final VoidCallback? load;
+
+  const ChatUserRanks({required this.spots, this.load});
+}
+
+/// 卡片的层级：第一级是原来的操作，屏蔽是第二级，自定义时间是第三级；备注单独一级；
+/// 榜单名次也是第二级
+enum ChatUserCardLevel { main, block, customTime, remark, ranks }
 
 /// 卡片第一行：这个人戴的粉丝牌是哪个主播的，点了先关卡片再去那个主播的直播间
 class ChatUserMedal {
@@ -52,13 +85,14 @@ class ChatUserMedal {
 /// 点一条弹幕（或 SC、礼物）弹出的卡片。
 ///
 /// 上面是名字（有备注时后面跟着灰色的备注）和 [body]（身份、这条弹幕），
-/// 下面一行一个操作：[medal]、[before]、屏蔽这个人 ›、备注、[after]。
+/// 下面一行一个操作：[medal]、榜单名次 ›（[ranks]）、[before]、屏蔽这个人 ›、备注、[after]。
 /// 点“屏蔽这个人”后卡片内容换成第二级，左上角有返回；高度变化有过渡，不会跳
 Future<void> showChatUserCard({
   required ChatUser user,
   required RoomUserBlocks blocks,
   required WidgetBuilder body,
   ChatUserMedal? medal,
+  ChatUserRanks? ranks,
   List<ChatUserCardAction> before = const [],
   List<ChatUserCardAction> after = const [],
   String? visitHint,
@@ -77,6 +111,7 @@ Future<void> showChatUserCard({
       blocks: blocks,
       body: body,
       medal: medal,
+      ranks: ranks,
       before: before,
       after: after,
       visitHint: visitHint,
@@ -92,6 +127,9 @@ class ChatUserCard extends StatefulWidget {
 
   /// 粉丝牌是哪个主播的，排在最上面；没戴、平台没给是谁的时为 null，不显示
   final ChatUserMedal? medal;
+
+  /// 在哪些榜单上，排在粉丝牌下面；为 null 或不在任何榜单上时不显示
+  final ChatUserRanks? ranks;
   final List<ChatUserCardAction> before;
   final List<ChatUserCardAction> after;
 
@@ -115,6 +153,7 @@ class ChatUserCard extends StatefulWidget {
     required this.blocks,
     required this.body,
     this.medal,
+    this.ranks,
     this.before = const [],
     this.after = const [],
     this.visitHint,
@@ -181,6 +220,11 @@ class _ChatUserCardState extends State<ChatUserCard> {
   void initState() {
     super.initState();
     loadMedalOwner();
+    // 不在 build 里读：读的时候榜单马上变成“正在读取”，会让别处跟着刷新
+    var load = widget.ranks?.load;
+    if (load != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => load());
+    }
   }
 
   /// 粉丝牌只带着房间号时读主播名（一张卡片只读一次），没读到就还是房间号
@@ -280,6 +324,7 @@ class _ChatUserCardState extends State<ChatUserCard> {
                   ChatUserCardLevel.block => buildBlock(),
                   ChatUserCardLevel.customTime => buildCustomTime(context),
                   ChatUserCardLevel.remark => buildRemark(context),
+                  ChatUserCardLevel.ranks => buildRanks(),
                 },
               ],
             ),
@@ -395,6 +440,20 @@ class _ChatUserCardState extends State<ChatUserCard> {
           closeFirst: true,
           info: true,
         ),
+      if (widget.ranks case var ranks?)
+        Obx(() {
+          var spots = ranks.spots();
+          if (spots.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          return row(
+            Icons.leaderboard_outlined,
+            "榜单名次".t,
+            subtitle: spots.map((e) => e.short).join(" · "),
+            onTap: () => go(ChatUserCardLevel.ranks),
+            trailing: _chevron,
+          );
+        }),
       for (var a in widget.before)
         row(a.icon, a.title, onTap: a.onTap, closeFirst: true),
       row(
@@ -423,6 +482,36 @@ class _ChatUserCardState extends State<ChatUserCard> {
       ),
       for (var a in widget.after)
         row(a.icon, a.title, onTap: a.onTap, closeFirst: true),
+    ];
+  }
+
+  /// 榜单名次的第二级：一个榜单一行，点了先关卡片，再打开那个榜单并标出这个人。
+  /// 榜单刷新后已经不在上面时说明一句
+  List<Widget> buildRanks() {
+    var ranks = widget.ranks;
+    if (ranks == null) {
+      return const [];
+    }
+    return [
+      Obx(() {
+        var spots = ranks.spots();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (spots.isEmpty)
+              row(Icons.leaderboard_outlined, "榜单已更新，这个人不在榜上了".t, info: true),
+            for (var spot in spots)
+              row(
+                Icons.emoji_events_outlined,
+                spot.title,
+                subtitle: spot.subtitle,
+                onTap: spot.onTap,
+                closeFirst: true,
+              ),
+          ],
+        );
+      }),
     ];
   }
 

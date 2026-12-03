@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_live_app/widgets/live_badges.dart';
+import 'package:simple_live_app/widgets/net_image.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 /// 深色页面按接近黑算
@@ -58,6 +59,52 @@ void main() {
         greaterThan(4.5),
       );
     }
+  });
+
+  testWidgets("斗鱼的粉丝牌：给了描边颜色的描金边，给了小图标的放在牌子名前面", (tester) async {
+    const plain = LiveBadge(
+      LiveBadgeKind.medal,
+      "普通",
+      level: 12,
+      color: 0x3980D1,
+    );
+    const gold = LiveBadge(
+      LiveBadgeKind.medal,
+      "金边",
+      level: 45,
+      color: 0xF14C01,
+      rim: 0xFFD23F,
+      head: "https://sta-op.douyucdn.cn/room.webp",
+    );
+    await pumpChips(tester, [plain, gold], dark: true);
+    Color border(String name) {
+      var box = tester.widget<Container>(
+        find
+            .ancestor(of: find.text(name), matching: find.byType(Container))
+            .first,
+      );
+      return ((box.decoration as BoxDecoration).border as Border).top.color;
+    }
+
+    // 没给描边的：边和底色一样
+    expect(border("普通"), const Color(0xff3980D1));
+    expect(border("金边"), const Color(0xffFFD23F));
+    // 小图标只有给了的那个有，在牌子名的左边
+    expect(find.byType(NetImage), findsOneWidget);
+    expect(
+      tester.widget<NetImage>(find.byType(NetImage)).picUrl,
+      "https://sta-op.douyucdn.cn/room.webp",
+    );
+    expect(
+      tester.getTopLeft(find.byType(NetImage)).dx,
+      lessThan(tester.getTopLeft(find.text("金边")).dx),
+    );
+    expect(
+      tester.getTopLeft(find.byType(NetImage)).dx,
+      greaterThan(tester.getTopRight(find.text("12")).dx),
+    );
+    // 等级还在右边的格子里
+    expect(find.text("45"), findsOneWidget);
   });
 
   testWidgets("其他身份的字按主题调亮或调暗", (tester) async {

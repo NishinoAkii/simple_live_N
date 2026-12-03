@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.27.10 (12710)
+
+### New
+
+- "Ranking positions" in the user card of a room: shown when the user is on a ranking such as the contribution ranking, the guard list, the fan club or the gift ranking of the current stream. It lists each ranking with the user's position. Choosing one opens that ranking on the Gifts tab, scrolls to the user and highlights them; in full screen the ranking opens in a pop-up.
+
+### Improved
+
+- Douyu fan badges are coloured by level tier, with a gold border from level 41, following the website. When a room has its own badge icon, the icon is shown before the badge name.
+
 ## 1.27.9 (12709)
 
 ### Improved

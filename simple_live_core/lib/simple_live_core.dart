@@ -66,6 +66,7 @@ export 'src/danmaku/bilibili_danmaku.dart';
 export 'src/danmaku/bilibili_history.dart';
 export 'src/danmaku/douyu_danmaku.dart';
 export 'src/danmaku/douyu_emotes.dart';
+export 'src/danmaku/douyu_medal_style.dart';
 export 'src/danmaku/huya_danmaku.dart';
 export 'src/model/tars/get_expression_emoticon_package_resp.dart'
     show HuyaExpressionEmoticon, HuyaExpressionEmoticonPackage;

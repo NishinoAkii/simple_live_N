@@ -4,6 +4,7 @@ import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
+import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
 import 'package:simple_live_app/modules/live_room/rank/live_rank_panel.dart';
 import 'package:simple_live_app/modules/live_room/user_card/chat_user_card.dart';
 import 'package:simple_live_app/services/chat_users/chat_user.dart';
@@ -101,7 +102,77 @@ void showRankUserCard(
     ),
     body: (_) => RankCardBody(item, board),
     hasName: item.userName.trim().isNotEmpty,
+    inRankPanel: true,
   );
+}
+
+/// 卡片上的“榜单名次”：这个人在哪些榜单上（平台的榜单读到过的，加上本场礼物榜）。
+/// 设置里关掉“显示榜单”时没有
+ChatUserRanks? chatUserRanks(
+  LiveRoomController controller,
+  ChatUser user, {
+  bool inRankPanel = false,
+}) {
+  if (!controller.showRank) {
+    return null;
+  }
+  var state = controller.rank;
+  return ChatUserRanks(
+    spots: () {
+      // 礼物榜按收到的礼物现算
+      controller.giftVersion.value;
+      return [
+        for (var spot in state.spotsOf(userId: user.userId, userName: user.name))
+          ChatUserRankSpot(
+            title: "{board}第 {rank} 名".tf({
+              "board": spot.board.title.t,
+              "rank": spot.item.rank,
+            }),
+            short: "{board}第 {rank} 名".tf({
+              "board": spot.board.label.t,
+              "rank": spot.item.rank,
+            }),
+            subtitle: rankScoreLine(spot.board, spot.item),
+            onTap: () => openRankAt(
+              controller,
+              spot.board,
+              spot.item,
+              inRankPanel: inRankPanel,
+            ),
+          ),
+      ];
+    },
+    load: state.loadAll,
+  );
+}
+
+/// 分数和说明，如“贡献值 1.2万 · 陪伴 36 天”；都没有时为 null
+String? rankScoreLine(LiveRankBoard board, LiveRankItem item) {
+  var score = LiveRankPanel.scoreTextOf(item);
+  var line = [
+    if (score.isNotEmpty) "${board.scoreLabel.t} $score",
+    if (item.detail != null) item.detail!,
+  ].join(" · ");
+  return line.isEmpty ? null : line;
+}
+
+/// 打开榜单，切到 [board] 并标出 [item] 这个人：平时在边栏的“礼物 | 榜单”里，
+/// 全屏、小窗时弹出榜单。[inRankPanel] 是卡片从榜单上打开的，榜单就在眼前，只切换
+void openRankAt(
+  LiveRoomController controller,
+  LiveRankBoard board,
+  LiveRankItem item, {
+  bool inRankPanel = false,
+}) {
+  controller.rank.focusOn(board, item);
+  if (inRankPanel) {
+    return;
+  }
+  if (controller.fullScreenState.value || controller.smallWindowState.value) {
+    showLiveRank(controller);
+  } else {
+    controller.openRank();
+  }
 }
 
 /// 用户卡片上面：身份和榜单上的名次、分数
@@ -112,11 +183,9 @@ class RankCardBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    var score = LiveRankPanel.scoreTextOf(item);
     var line = [
       "{board}第 {rank} 名".tf({"board": board.title.t, "rank": item.rank}),
-      if (score.isNotEmpty) "${board.scoreLabel.t} $score",
-      if (item.detail != null) item.detail!,
+      if (rankScoreLine(board, item) case var score?) score,
     ].join(" · ");
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -139,12 +208,14 @@ void _show(
   List<ChatUserCardAction> after = const [],
   WidgetBuilder? body,
   required bool hasName,
+  bool inRankPanel = false,
 }) {
   showChatUserCard(
     user: user,
     blocks: controller.userBlocks,
     body: body ?? (_) => LiveMessageCardBody(message),
     medal: chatUserMedal(controller, message.badges),
+    ranks: chatUserRanks(controller, user, inRankPanel: inRankPanel),
     before: [
       ChatUserCardAction(
         Icons.person_search,

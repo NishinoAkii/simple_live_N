@@ -422,6 +422,13 @@ class LiveBadge {
   /// 平台给的颜色 0xRRGGBB，没有为 null
   final int? color;
 
+  /// 粉丝牌最前面的小图标地址（斗鱼少数直播间有自己的），没有为 null。
+  /// 和 [icon] 不是一回事：[icon] 是平台给这个身份的整张图
+  final String? head;
+
+  /// 粉丝牌描边的颜色 0xRRGGBB（斗鱼 41 级起的金边），没有为 null
+  final int? rim;
+
   /// 粉丝牌是哪个主播的：主播名、房间号、uid，平台没给（空的、0）的为 null。
   /// 哔哩哔哩、斗鱼、虎牙可以戴别的直播间的牌子，消息里带着；别的平台、别的身份都是 null
   final String? ownerName;
@@ -434,6 +441,8 @@ class LiveBadge {
     this.level,
     this.icon,
     this.color,
+    this.head,
+    this.rim,
     this.ownerName,
     this.ownerRoomId,
     this.ownerUid,
@@ -449,6 +458,8 @@ class LiveBadge {
     if (level != null) "l": level,
     if (icon != null) "i": icon,
     if (color != null) "c": color,
+    if (head != null) "h": head,
+    if (rim != null) "e": rim,
     if (ownerName != null) "n": ownerName,
     if (ownerRoomId != null) "r": ownerRoomId,
     if (ownerUid != null) "u": ownerUid,
@@ -464,6 +475,8 @@ class LiveBadge {
       level: json["l"] is num ? (json["l"] as num).toInt() : null,
       icon: json["i"]?.toString(),
       color: json["c"] is num ? (json["c"] as num).toInt() : null,
+      head: _ownerText(json["h"] is String ? json["h"] : null),
+      rim: json["e"] is num ? (json["e"] as num).toInt() : null,
       ownerName: _ownerText(json["n"]),
       ownerRoomId: _ownerText(json["r"]),
       ownerUid: _ownerText(json["u"]),
@@ -484,6 +497,8 @@ class LiveBadge {
       other.level == level &&
       other.icon == icon &&
       other.color == color &&
+      other.head == head &&
+      other.rim == rim &&
       other.ownerName == ownerName &&
       other.ownerRoomId == ownerRoomId &&
       other.ownerUid == ownerUid;
@@ -495,6 +510,8 @@ class LiveBadge {
     level,
     icon,
     color,
+    head,
+    rim,
     ownerName,
     ownerRoomId,
     ownerUid,

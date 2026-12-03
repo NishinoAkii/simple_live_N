@@ -71,9 +71,15 @@ LiveBadge biliMedal(int level, int color) => LiveBadge(
   ownerUid: "20000001",
 );
 
-/// 样例里斗鱼的粉丝牌：只有房间号（brid）
-LiveBadge douyuMedal(int level, String roomId) =>
-    LiveBadge(LiveBadgeKind.medal, "粉丝牌", level: level, ownerRoomId: roomId);
+/// 样例里斗鱼的粉丝牌：只有房间号（brid）；底色、金边按等级分档
+LiveBadge douyuMedal(int level, String roomId) => LiveBadge(
+  LiveBadgeKind.medal,
+  "粉丝牌",
+  level: level,
+  color: douyuMedalColor(level),
+  rim: douyuMedalRim(level),
+  ownerRoomId: roomId,
+);
 
 /// 一条弹幕的粉丝牌是谁的（主播名、房间号、uid）
 (String?, String?, String?) ownerOf(LiveMessage? message) {
@@ -337,8 +343,68 @@ void main() {
   });
 
   group('斗鱼 chatmsg 的身份', () {
-    setUp(DouyuAside.debugReset);
-    tearDown(DouyuAside.debugReset);
+    setUp(() {
+      DouyuAside.debugReset();
+      DouyuMedalIcons.debugReset();
+    });
+    tearDown(() {
+      DouyuAside.debugReset();
+      DouyuMedalIcons.debugFetch = null;
+      DouyuMedalIcons.debugReset();
+    });
+
+    test('粉丝牌的样子：底色按等级分档，41 级起有金边，直播间有自己的小图标时带上', () async {
+      LiveBadge medal(int bl, {String brid = "24422"}) =>
+          DouyuDanmaku.parseChatBadges({
+            "bnn": "牌子",
+            "bl": "$bl",
+            "brid": brid,
+          })!.single;
+      // 实抓的三条：20 级靛、26 级红、28 级红
+      var out = runDouyu(loadDouyu());
+      expect(
+        [for (var i = 0; i < 3; i++) out[i].badges!.singleWhere((e) => e.kind == LiveBadgeKind.medal).color],
+        [0x6C67D7, 0xE12845, 0xE12845],
+      );
+      expect([for (var bl in [1, 8, 12, 23, 33, 38]) medal(bl).color], [
+        0x4BB26F,
+        0x249EA6,
+        0x3980D1,
+        0xF1611E,
+        0xD31980,
+        0xAE34ED,
+      ]);
+      expect(medal(40).rim, isNull);
+      expect((medal(41).color, medal(41).rim), (0xF14C01, 0xFFD23F));
+      expect((medal(55).color, medal(55).rim), (0x2E2332, 0xFFD23F));
+
+      // 配置还没读到：没有小图标
+      expect(medal(20).head, isNull);
+      const icon = "https://sta-op.douyucdn.cn/dygev/2026/01/01/room.webp";
+      DouyuMedalIcons.debugFetch = (url) async => json.encode({
+        "data": {
+          "fansMedals": [
+            {
+              "resource": {"webHdPic": icon},
+              "room_ids_v2": {"24422": 1},
+            },
+          ],
+        },
+      });
+      await DouyuMedalIcons.ensure();
+      // 牌子是 24422 的：带上那个房间的小图标；别的房间的牌子没有
+      expect(medal(20).head, icon);
+      expect(medal(20, brid: "9263298").head, isNull);
+      expect(medal(20, brid: "0").head, isNull);
+      // 存下来、读回来还在；旧的记录没有这两个键
+      var worn = medal(45);
+      var saved = json.decode(json.encode(worn.toJson())) as Map;
+      expect(saved["h"], icon);
+      expect(saved["e"], 0xFFD23F);
+      expect(LiveBadge.fromJson(saved), worn);
+      expect(medal(20, brid: "9263298").toJson().keys, isNot(contains("h")));
+      expect(medal(20).toJson().keys, isNot(contains("e")));
+    });
 
     test('实抓的消息：贵族、房管、钻粉、没戴粉丝牌', () {
       var out = runDouyu(loadDouyu());
@@ -413,8 +479,9 @@ void main() {
       var odd = plain
           .replaceFirst("/level@=0/", "/level@=/nl@=abc/rg@=1/diaf@=0/")
           .replaceFirst("/bnn@=/bl@=0/", "/bnn@=牌子/bl@=x/");
+      // 等级读不出来的按 0 级：灰的
       expect(runDouyu([odd]).single.badges, [
-        const LiveBadge(LiveBadgeKind.medal, "牌子"),
+        const LiveBadge(LiveBadgeKind.medal, "牌子", color: 0x727272),
       ]);
 
       // 不认识名字的贵族等级：叫“贵族”，图标有就给

@@ -41,6 +41,8 @@ class DouyuDanmaku implements LiveDanmaku {
     unawaited(DouyuRoomEmotes.load(roomId));
     // 当前网页里的内置表情、贵族和钻粉徽章（文件名带版本号，会变），12 小时读一次
     unawaited(DouyuAside.ensure(roomId));
+    // 直播间自己的粉丝牌小图标（少数直播间有），12 小时读一次；没读到时牌子没有小图标
+    unawaited(DouyuMedalIcons.ensure());
     // 房间的礼物列表（图片、价格）；没读到时礼物只有名称
     _roomGiftsLoading = DouyuRoomGifts.load(roomId);
     webScoketUtils = WebScoketUtils(
@@ -241,7 +243,9 @@ class DouyuDanmaku implements LiveDanmaku {
   /// - nl：贵族等级，1 骑士、2 子爵、3 伯爵、4 公爵、5 国王、6 皇帝、7 游侠
   /// - rg：在这个房间的身份，4 房管、5 主播（1 是普通观众）
   /// - diaf：1 是钻粉
-  /// - bnn、bl：戴着的粉丝牌的名称、等级；brid 是牌子所属的房间（没有主播名），没戴时是 0
+  /// - bnn、bl：戴着的粉丝牌的名称、等级；brid 是牌子所属的房间（没有主播名），没戴时是 0。
+  ///   底色、金边按等级分档（[douyuMedalColor]、[douyuMedalRim]），
+  ///   那个房间有自己的小图标时带上（[DouyuMedalIcons]）
   /// - level：用户等级
   static List<LiveBadge>? parseChatBadges(Map msg) {
     var badges = <LiveBadge>[];
@@ -270,12 +274,16 @@ class DouyuDanmaku implements LiveDanmaku {
     var medal = msg["bnn"] is String ? (msg["bnn"] as String).trim() : "";
     if (medal.isNotEmpty) {
       var bl = _toInt(msg["bl"]) ?? 0;
+      var room = liveNumericId(msg["brid"]);
       badges.add(
         LiveBadge(
           LiveBadgeKind.medal,
           medal,
           level: bl > 0 ? bl : null,
-          ownerRoomId: liveNumericId(msg["brid"]),
+          color: douyuMedalColor(bl),
+          rim: douyuMedalRim(bl),
+          head: DouyuMedalIcons.of(room),
+          ownerRoomId: room,
         ),
       );
     }
