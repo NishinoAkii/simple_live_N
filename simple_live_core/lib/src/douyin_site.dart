@@ -1438,13 +1438,15 @@ String _douyinPartitionPic(Map partition) {
 }
 
 /// 分类（和推荐）的房间列表。抖音访问太频繁时回 444（HTTP 状态码或者 status_code），
-/// 这时报 444，App 提示请稍后再试
+/// 这时报 444，App 提示请稍后再试。
+/// 回答里没有“还有没有下一页”，也没核实过一页不满 15 个是否就是最后一页，
+/// 所以有房间就当还有下一页，App 读到空页为止
 LiveCategoryResult douyinCategoryRooms(dynamic result) {
   if (result is Map && result["status_code"] == 444) {
     throw CoreError("", statusCode: 444);
   }
   var list = result["data"]["data"] as List;
-  var hasMore = list.length >= 15;
+  var hasMore = list.isNotEmpty;
   var items = <LiveRoomItem>[];
   for (var item in list) {
     var roomItem = LiveRoomItem(

@@ -50,6 +50,7 @@ import 'package:simple_live_app/modules/follow_user/follow_user_controller.dart'
 import 'package:simple_live_app/modules/follow_user/follow_user_page.dart';
 import 'package:simple_live_app/modules/mine/history/history_controller.dart';
 import 'package:simple_live_app/modules/mine/history/history_page.dart';
+import 'package:simple_live_app/modules/mine/watch_time/watch_time_page.dart';
 import 'package:simple_live_app/modules/settings/indexed_settings/indexed_settings_controller.dart';
 import 'package:simple_live_app/modules/settings/indexed_settings/indexed_settings_page.dart';
 import 'package:simple_live_app/modules/settings/live_source/live_source_detail_page.dart';
@@ -82,6 +83,11 @@ class AppPages {
       bindings: [
         BindingsBuilder.put(() => HistoryController()),
       ],
+    ),
+    // 观看时长
+    GetPage(
+      name: RoutePath.kWatchTime,
+      page: () => const WatchTimePage(),
     ),
     // 关注用户
     GetPage(

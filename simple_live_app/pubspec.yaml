@@ -1,5 +1,5 @@
 name: simple_live_app
-version: 1.27.10+12710
+version: 1.27.12+12720
 publish_to: none
 description: "Simple Live APP"
 environment:

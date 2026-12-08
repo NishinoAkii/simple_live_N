@@ -54,6 +54,7 @@ import 'package:simple_live_app/services/twitch_account_service.dart';
 import 'package:simple_live_app/services/sync_service.dart';
 import 'package:simple_live_app/services/webdav_sync_service.dart';
 import 'package:simple_live_app/services/youtube_account_service.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_app/widgets/status/app_loadding_widget.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:window_manager/window_manager.dart';
@@ -257,6 +258,8 @@ Future initServices() async {
     ),
   );
   await Get.put(DBService()).init();
+  // 直播间观看时长（只算本 App 里的）
+  await Get.put(WatchTimeService()).init();
   // 屏蔽的人和备注
   await Get.put(ChatUsersService()).init();
   //初始化设置控制器

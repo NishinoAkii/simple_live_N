@@ -76,6 +76,17 @@ class MinePage extends StatelessWidget {
                     Get.toNamed(RoutePath.kHistory);
                   },
                 ),
+                ListTile(
+                  leading: const Icon(Remix.bar_chart_horizontal_line),
+                  title: Text("观看时长".t),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: Colors.grey,
+                  ),
+                  onTap: () {
+                    Get.toNamed(RoutePath.kWatchTime);
+                  },
+                ),
               ],
             ),
             Divider(

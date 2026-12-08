@@ -6,6 +6,7 @@ import 'package:simple_live_app/app/play_prefs.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 
 /// 主窗口：把副窗口交来的改动存下来，和在主窗口里改的一样（关注会照常同步到账号）
 class AppWindowChangeSink implements WindowChangeSink {
@@ -43,6 +44,16 @@ class AppWindowChangeSink implements WindowChangeSink {
           RememberedQuality(name, index),
           cellular: cellular,
         );
+      case WatchTimeRecorded(
+          :var room,
+          :var start,
+          :var end,
+          :var ended,
+        ):
+        await WatchTimeService.maybeInstance
+            ?.record(room, start, end, ended: ended);
+      case WatchTimeRemoved(:var id, :var at):
+        await WatchTimeService.maybeInstance?.remove(id, at: at);
     }
   }
 

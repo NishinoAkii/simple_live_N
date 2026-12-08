@@ -3,16 +3,20 @@ import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/services/account_follow/account_follow_models.dart';
 import 'package:simple_live_app/services/chat_users/user_block_store.dart';
 import 'package:simple_live_app/services/chat_users/user_remark_store.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_data.dart';
 
 /// 副窗口交给主窗口保存的改动。只收这里列出的几种，内容逐项检查，
 /// 不对就抛 [FormatException]（主窗口回 400）。
 ///
-/// 关注和取关、开播提醒、观看记录、屏蔽和备注、记住的清晰度
+/// 关注和取关、开播提醒、观看记录、屏蔽和备注、记住的清晰度、观看时长
 sealed class WindowChange {
   const WindowChange();
 
   String get op;
   Map<String, dynamic> get data;
+
+  /// 程序定时自动交的：没交上时只记日志，不提示
+  bool get quiet => false;
 
   static const ops = {
     FollowAdded.opName,
@@ -23,6 +27,8 @@ sealed class WindowChange {
     HistoryCleared.opName,
     ChatUsersChanged.opName,
     QualityRemembered.opName,
+    WatchTimeRecorded.opName,
+    WatchTimeRemoved.opName,
   };
 
   static WindowChange decode(String op, Object? data) {
@@ -54,6 +60,11 @@ sealed class WindowChange {
           name: _text(data["name"], 256),
           index: _int(data["index"], 0, 99),
           cellular: _bool(data["cellular"]),
+        ),
+      WatchTimeRecorded.opName => _watchTime(data),
+      WatchTimeRemoved.opName => WatchTimeRemoved(
+          _text(data["id"], 512, allowEmpty: true),
+          _int(data["at"], 1, _maxSeconds),
         ),
       _ => throw FormatException("op $op"),
     };
@@ -150,6 +161,34 @@ sealed class WindowChange {
     } catch (_) {
       throw const FormatException("history");
     }
+  }
+
+  /// 时间（秒）最大到 2286 年
+  static const int _maxSeconds = 9999999999;
+
+  /// 一次交的一段最长 7 天（每 30 秒交一次，一段不会这么长）
+  static const int _maxRun = 7 * 24 * 3600;
+
+  static WatchTimeRecorded _watchTime(Map data) {
+    var room = _map(data["room"]);
+    _room(room);
+    var start = _int(data["start"], 1, _maxSeconds);
+    var end = _int(data["end"], start, _maxSeconds);
+    if (end - start > _maxRun) {
+      throw const FormatException("run");
+    }
+    return WatchTimeRecorded(
+      WatchTimeRoomInfo(
+        id: room["id"] as String,
+        siteId: room["siteId"] as String,
+        roomId: room["roomId"] as String,
+        userName: room["userName"] as String,
+        face: room["face"] as String,
+      ),
+      start,
+      end,
+      ended: _bool(data["ended"]),
+    );
   }
 
   static ChatUsersChanged _chatUsers(Map data) {
@@ -299,4 +338,45 @@ class QualityRemembered extends WindowChange {
   @override
   Map<String, dynamic> get data =>
       {"siteId": siteId, "name": name, "index": index, "cellular": cellular};
+}
+
+/// 观看时长：副窗口里看的一段（[start]～[end]，秒）。看着的时候每 30 秒交一次，
+/// [ended] 表示这次看完了
+class WatchTimeRecorded extends WindowChange {
+  static const opName = "watchTime.record";
+  final WatchTimeRoomInfo room;
+  final int start;
+  final int end;
+  final bool ended;
+  const WatchTimeRecorded(this.room, this.start, this.end,
+      {this.ended = false});
+
+  @override
+  String get op => opName;
+
+  @override
+  bool get quiet => true;
+
+  @override
+  Map<String, dynamic> get data =>
+      {
+        "room": room.toJson(),
+        "start": start,
+        "end": end,
+        "ended": ended,
+      };
+}
+
+/// 观看时长：删掉一个直播间（[id]）或全部（[id] 为空）在 [at]（秒）以前的
+class WatchTimeRemoved extends WindowChange {
+  static const opName = "watchTime.remove";
+  final String id;
+  final int at;
+  const WatchTimeRemoved(this.id, this.at);
+
+  @override
+  String get op => opName;
+
+  @override
+  Map<String, dynamic> get data => {"id": id, "at": at};
 }

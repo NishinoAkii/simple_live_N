@@ -202,6 +202,9 @@ class SyncCompat {
     // 聊天区顶上的直播间公告卡片：显示、收起（各设备屏幕大小不同）
     LocalStorageService.kChatNoticeCard,
     LocalStorageService.kChatNoticeFolded,
+    // 观看时长页显示前十名还是全部、统计的时间范围
+    LocalStorageService.kWatchTimeShowAll,
+    LocalStorageService.kWatchTimePeriod,
     // 应用内更新：启动时检查、跳过的版本、下载源
     ...UpdateSettings.storageKeys,
     // 截图的保存位置（电脑上的文件夹，各设备不同）

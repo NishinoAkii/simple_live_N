@@ -200,6 +200,13 @@ class LocalStorageService extends GetxService {
   /// 播放器左上角显示视频信息（帧率、码率等）
   static const String kPlayerVideoStats = "PlayerVideoStats";
 
+  /// 观看时长页显示全部直播间（默认只显示前十名）。只在本机，不同步
+  static const String kWatchTimeShowAll = "WatchTimeShowAll";
+
+  /// 观看时长页统计的时间范围（WatchPeriod 的名字：week、month、year、all），默认累计。
+  /// 只在本机，不同步
+  static const String kWatchTimePeriod = "WatchTimePeriod";
+
   /// 播放器音量
   static const String kPlayerVolume = "PlayerVolume";
 

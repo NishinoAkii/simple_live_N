@@ -33,6 +33,8 @@ import 'package:simple_live_app/services/chat_users/user_block_store.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_data.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 import 'fakes/memory_storage.dart';
@@ -288,6 +290,14 @@ History _history(String room) => History(
       title: "标题",
     );
 
+const _watchRoom = WatchTimeRoomInfo(
+  id: "douyu_1",
+  siteId: "douyu",
+  roomId: "1",
+  userName: "甲",
+  face: "",
+);
+
 /// 等异步发出去的改动到主窗口
 Future<void> _until(bool Function() done) async {
   for (var i = 0; i < 200 && !done(); i++) {
@@ -349,10 +359,10 @@ void main() {
     return response;
   }
 
-  test("只听 127.0.0.1，端口是系统随机给的；只收 8 种改动", () {
+  test("只听 127.0.0.1，端口是系统随机给的；只收 10 种改动", () {
     expect(server.address!.address, "127.0.0.1");
     expect(server.port, greaterThan(0));
-    expect(WindowChange.ops, hasLength(8));
+    expect(WindowChange.ops, hasLength(10));
   });
 
   test("每种改动都原样到了主窗口，按发出的顺序", () async {
@@ -370,6 +380,8 @@ void main() {
       ]),
       const QualityRemembered(
           siteId: "douyu", name: "超清", index: 1, cellular: false),
+      const WatchTimeRecorded(_watchRoom, 1800000000, 1800000030, ended: true),
+      const WatchTimeRemoved("douyu_1", 1800000040),
     ];
     for (var c in changes) {
       expect(await l.send(c), isTrue, reason: c.op);
@@ -464,6 +476,39 @@ void main() {
           }
         }),
         400);
+    // 观看时长：结束不能早于开始，一段最长 7 天，房间号不能空，时间是整数
+    Future<int> watch(Object? start, Object? end,
+            {Map<String, dynamic>? room,
+            Object? ended = false}) =>
+        post({
+          "op": WatchTimeRecorded.opName,
+          "data": {
+            "room": room ?? _watchRoom.toJson(),
+            "start": start,
+            "end": end,
+            "ended": ended,
+          }
+        });
+    expect(await watch(1800000030, 1800000000), 400);
+    expect(await watch(1800000000, 1800000000 + 8 * 24 * 3600), 400);
+    expect(await watch("1800000000", 1800000030), 400);
+    expect(await watch(0, 30), 400);
+    expect(await watch(1800000000, 1800000030, ended: "yes"), 400);
+    expect(
+        await watch(1800000000, 1800000030,
+            room: _watchRoom.toJson()..["roomId"] = ""),
+        400);
+    expect(
+        await watch(1800000000, 1800000030,
+            room: _watchRoom.toJson()..remove("siteId")),
+        400);
+    Future<int> unwatch(Object? id, Object? at) => post({
+          "op": WatchTimeRemoved.opName,
+          "data": {"id": id, "at": at}
+        });
+    expect(await unwatch(null, 1800000000), 400);
+    expect(await unwatch("douyu_1", 0), 400);
+    expect(await unwatch("douyu_1", "1800000000"), 400);
     // 屏蔽记录没有用户 ID
     expect(
         await post({
@@ -1187,6 +1232,35 @@ void main() {
       await _until(() => sink.changes.isNotEmpty);
       var cleared = sink.changes.single as HistoryCleared;
       expect(cleared.live, isTrue);
+    });
+
+    test("观看时长：副窗口里看的一段段交给主窗口，主窗口合在一起存；删除也交过去", () async {
+      var watch = Get.put(WatchTimeService());
+      await watch.init();
+      becomeSecondary();
+      await watch.record(_watchRoom, 1800000000, 1800000030);
+      await watch.record(_watchRoom, 1800000000, 1800000060, ended: true);
+      await watch.remove("douyu_1", at: 1800000010);
+      // 副窗口自己的快照里也记了
+      expect(watch.room("douyu_1")!.runs, [1800000010, 1800000060]);
+      await _until(() => sink.changes.length == 3);
+      expect(sink.changes.map((e) => e.op), [
+        WatchTimeRecorded.opName,
+        WatchTimeRecorded.opName,
+        WatchTimeRemoved.opName,
+      ]);
+      expect((sink.changes[1] as WatchTimeRecorded).ended, isTrue);
+
+      // 换成主窗口：清空，把收到的改动存进去
+      becomeMain();
+      await watch.importSync(const WatchTimeData().toJson(), replace: true);
+      expect(watch.room("douyu_1"), isNull);
+      var apply = AppWindowChangeSink();
+      for (var c in sink.changes) {
+        await apply.apply(c);
+      }
+      expect(watch.room("douyu_1")!.runs, [1800000010, 1800000060]);
+      expect(watch.room("douyu_1")!.userName, "甲");
     });
 
     /// 在主窗口那边存（这时不是副窗口，存的时候不会再往外发）

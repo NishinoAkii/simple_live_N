@@ -13,6 +13,7 @@ import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/live_source_service.dart';
 import 'package:simple_live_app/services/sync_compat.dart';
 import 'package:simple_live_app/services/sync_service.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 
 class SyncDeviceController extends BaseController {
@@ -75,6 +76,15 @@ class SyncDeviceController extends BaseController {
       var data = json.encode(sendHistories.map((e) => e.toJson()).toList());
       await request.syncHistory(client, data,
           overlay: overlay, ext: ext, js: ext);
+      // 观看时长：对方和它的合并（同一时间看的只算一次），只发给支持的设备
+      var watchTime = WatchTimeService.maybeInstance;
+      if (watchTime != null && info.features.contains(kSyncFeatureWatchTime)) {
+        await request.syncWatchTime(
+          client,
+          json.encode(watchTime.exportSync()),
+          overlay: overlay,
+        );
+      }
       SmartDialog.showToast("已同步历史记录".t);
     } catch (e) {
       SmartDialog.showToast("同步失败：{e}".tf({"e": e}));

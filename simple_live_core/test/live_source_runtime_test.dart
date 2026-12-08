@@ -865,6 +865,34 @@ void main() {
     });
   });
 
+  group("首页、分类的下一页", () {
+    late ScriptLiveSite site;
+    setUpAll(() {
+      site = loadSite(
+        "has_more.live.js",
+        code: script(r'''
+  async recommend(page) {
+    return { rooms: page < 2 ? [{ roomId: "a", title: "t", cover: "", userName: "u" }] : [] };
+  }
+  async categoryRooms(category, page) {
+    return { hasMore: false, rooms: [{ roomId: "b", title: "t", cover: "", userName: "u" }] };
+  }
+''', key: "has_more_test"),
+      );
+    });
+    tearDownAll(() => site.dispose());
+
+    test("没写 hasMore：有房间就当还有下一页；写了就照写的", () async {
+      expect((await site.getRecommendRooms(page: 1)).hasMore, isTrue);
+      expect((await site.getRecommendRooms(page: 2)).hasMore, isFalse);
+      var rooms = await site.getCategoryRooms(
+        LiveSubCategory(id: "d", name: "D", parentId: "c"),
+      );
+      expect(rooms.items.single.roomId, "b");
+      expect(rooms.hasMore, isFalse);
+    });
+  });
+
   group("LiveSourceManager", () {
     late Directory repo;
     late Directory appDir;

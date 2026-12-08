@@ -16,6 +16,7 @@ import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_app/services/sync_backup_format.dart';
 import 'package:simple_live_app/services/sync_compat.dart';
 import 'package:simple_live_app/services/sync_vault.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_app/services/webdav_auto_sync.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 
@@ -114,6 +115,8 @@ class WebDavArchive {
           SyncBackupFormat.scriptsKey: SyncCompat.scriptHistories(histories)
               .map((e) => e.toJson())
               .toList(),
+          if (WatchTimeService.maybeInstance case var watchTime?)
+            SyncBackupFormat.watchTimeKey: watchTime.exportSync(),
         },
       ),
     );
@@ -360,6 +363,16 @@ class WebDavArchive {
           ...?ext,
           ...?backup.extraList(historiesFile, SyncBackupFormat.scriptsKey),
         ].map((item) => History.fromJson(item)).toList();
+        // 直播间观看时长：和本机的合并（并集），同一时间在两台设备上看同一个直播间只算一次。
+        // 备份来自旧版或官方版时没有这一项，本机的留着并再传上去
+        var watchTime = WatchTimeService.maybeInstance;
+        if (watchTime != null) {
+          var merged = await watchTime.importSync(
+            backup.extraMap(historiesFile, SyncBackupFormat.watchTimeKey),
+            quiet: true,
+          );
+          keptLocal = keptLocal || (auto && merged.localKept);
+        }
         if (auto) {
           var merged = await _mergeHistories(
             items,

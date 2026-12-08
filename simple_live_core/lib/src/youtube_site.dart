@@ -28,6 +28,7 @@ import 'package:simple_live_core/src/model/live_room_item.dart';
 import 'package:simple_live_core/src/model/live_search_result.dart';
 import 'package:simple_live_core/src/model/live_suggestion.dart';
 import 'package:simple_live_core/src/youtube_auth.dart';
+import 'package:simple_live_core/src/youtube_home.dart';
 import 'package:simple_live_core/src/common/core_text.dart';
 
 /// YouTube 直播
@@ -369,17 +370,17 @@ class YouTubeSite
     return _searchLive(category.id, page);
   }
 
+  late final YouTubeHomePager _home = YouTubeHomePager(
+    browse: (body, {visitorData}) =>
+        YouTubeInnertube.post("browse", body, visitorData: visitorData),
+    parse: _liveRooms,
+    destination: kLiveDestination,
+  );
+
+  /// 第一页是直播频道页（约四五十个），第二页起读“正在直播”栏目的完整列表
   @override
-  Future<LiveCategoryResult> getRecommendRooms({int page = 1}) async {
-    // 直播频道页没有翻页，只有一页（约四五十个正在进行的直播）
-    if (page > 1) {
-      return LiveCategoryResult(hasMore: false, items: []);
-    }
-    var result = await YouTubeInnertube.post("browse", {
-      "browseId": kLiveDestination,
-    });
-    return LiveCategoryResult(hasMore: false, items: _liveRooms(result));
-  }
+  Future<LiveCategoryResult> getRecommendRooms({int page = 1}) =>
+      _home.page(page);
 
   /// 直播搜索第一页（一分钟内同一关键词共用）：搜直播间和给频道结果标“直播中”都要用，
   /// 综合搜索时两者同时请求，不重复搜

@@ -33,6 +33,9 @@ class RoutePath {
   /// 历史记录
   static const kHistory = "/user/history";
 
+  /// 各直播间的观看时长
+  static const kWatchTime = "/user/watch_time";
+
   /// 我的关注
   static const kFollowUser = "/user/follow";
 

@@ -364,6 +364,10 @@ class MultiWindow {
 
   static void _onUnsaved(WindowChange change, bool gone) {
     Log.w("多开：改动没有交给主窗口（${change.op}，主窗口${gone ? "不在" : "没收"}）");
+    // 程序定时交的（观看时长）不提示，只记日志
+    if (change.quiet) {
+      return;
+    }
     // 连着几条（比如屏蔽后马上撤销）只提示一次
     var now = DateTime.now();
     if (_lastUnsavedToast != null &&

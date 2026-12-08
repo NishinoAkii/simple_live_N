@@ -61,6 +61,10 @@ class BasePageController<T> extends BaseController {
   var canLoadMore = false.obs;
   var list = <T>[].obs;
 
+  /// 站点说这是最后一页时在 [getData] 里设成 false（每次读取前恢复成 true）：
+  /// 这一页有内容也不再“加载更多”
+  bool lastPageHasMore = true;
+
   Future refreshData() async {
     currentPage = 1;
     list.value = [];
@@ -68,19 +72,23 @@ class BasePageController<T> extends BaseController {
   }
 
   Future loadData() async {
+    // 在 try 外面返回：正在读的那一次还没完，不能经 finally 把 loadding 清掉
+    if (loadding) return;
+    // 已经读到最后一页（底部的自动加载、桌面端的按钮还可能再叫）
+    if (currentPage > 1 && !canLoadMore.value) return;
     try {
-      if (loadding) return;
       loadding = true;
       pageError.value = false;
       pageEmpty.value = false;
       notLogin.value = false;
       pageLoadding.value = currentPage == 1;
 
+      lastPageHasMore = true;
       var result = await getData(currentPage, pageSize);
       //是否可以加载更多
       if (result.isNotEmpty) {
         currentPage++;
-        canLoadMore.value = true;
+        canLoadMore.value = lastPageHasMore;
         pageEmpty.value = false;
       } else {
         canLoadMore.value = false;

@@ -274,12 +274,16 @@ class ScriptLiveSite implements LiveSite {
     });
   }
 
+  /// 首页、分类的房间列表。没写 hasMore 时有房间就当还有下一页（App 读到空页为止）
   LiveCategoryResult _categoryResult(String method, dynamic v) {
     return _convert(method, () {
       var m = scriptMap(v, "$method()");
+      var items = scriptRoomItems(m["rooms"]);
       return LiveCategoryResult(
-        hasMore: scriptBool(m["hasMore"]),
-        items: scriptRoomItems(m["rooms"]),
+        hasMore: m.containsKey("hasMore")
+            ? scriptBool(m["hasMore"])
+            : items.isNotEmpty,
+        items: items,
       );
     });
   }

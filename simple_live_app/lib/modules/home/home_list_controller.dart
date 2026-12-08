@@ -9,7 +9,7 @@ class HomeListController extends BasePageController<LiveRoomItem> {
   @override
   Future<List<LiveRoomItem>> getData(int page, int pageSize) async {
     var result = await site.liveSite.getRecommendRooms(page: page);
-
+    lastPageHasMore = result.hasMore;
     return result.items;
   }
 }

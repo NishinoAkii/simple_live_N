@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.27.12 (12720)
+
+### New
+
+- Watch time on the Me page: the time spent watching each room in this app, shown for this week, this month, this year or all time, and synced with the watch history.
+- The Douyu, YouTube and Twitch home pages can load more.
+
+### Improved
+
+- When a page of a list does not fill the screen, the next page loads automatically; scrolling the mouse wheel at the bottom of a list also loads more.
+- Douyin and live-source categories keep loading when a page does not fill the screen.
+- The Follow page and Twitch categories have only one page and no longer show "Load more".
+
 ## 1.27.10 (12710)
 
 ### New

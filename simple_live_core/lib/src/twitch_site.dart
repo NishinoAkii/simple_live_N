@@ -24,6 +24,7 @@ import 'package:simple_live_core/src/model/live_room_detail.dart';
 import 'package:simple_live_core/src/model/live_room_item.dart';
 import 'package:simple_live_core/src/model/live_search_result.dart';
 import 'package:simple_live_core/src/model/live_suggestion.dart';
+import 'package:simple_live_core/src/twitch_recommend.dart';
 import 'package:simple_live_core/src/common/core_text.dart';
 
 /// Twitch
@@ -187,18 +188,95 @@ class TwitchSite
     );
   }
 
+  /// 首页的翻页（第二页起读什么见 [TwitchRecommendPager]）
+  late final TwitchRecommendPager _recommend = TwitchRecommendPager(
+    fetchTop: _topStreams,
+    fetchGames: _topGames,
+    fetchGameStreams: _gameStreams,
+  );
+
   @override
-  Future<LiveCategoryResult> getRecommendRooms({int page = 1}) async {
-    if (page > 1) {
-      return LiveCategoryResult(hasMore: false, items: []);
+  Future<LiveCategoryResult> getRecommendRooms({int page = 1}) => _recommend
+      .page(page, loggedIn: token.isNotEmpty && !_recentlyRejected(token));
+
+  static const String _topStreamsQuery =
+      "query(\$after: Cursor) { streams(first: ${TwitchRecommendPager.pageSize}, after: \$after) { edges { cursor node { $_streamFields } } pageInfo { hasNextPage } } }";
+
+  /// 全站正在直播的前 30 个和最后一个的游标（没有下一页时游标为 null）。
+  /// [withLogin] 为 true 时带登录令牌；Twitch 要完整性校验时抛出 [TwitchIntegrityError]
+  Future<(List<LiveRoomItem>, String?)> _topStreams(
+    String? after,
+    bool withLogin,
+  ) async {
+    dynamic data;
+    if (withLogin) {
+      var result = await _loginGql(_topStreamsQuery, {"after": after}, token);
+      var answer = result is Map ? result : const {};
+      var errors = answer["errors"];
+      if (errors is List &&
+          errors.any(
+            (e) =>
+                e is Map && e["extensions"]?["code"] == "IntegrityCheckFailed",
+          )) {
+        throw const TwitchIntegrityError();
+      }
+      data = answer["data"];
+      if (data?["streams"] == null) {
+        throw CoreError(
+          errors is List && errors.isNotEmpty
+              ? errors.first["message"]?.toString() ?? ""
+              : "Twitch 返回了错误".t,
+        );
+      }
+    } else {
+      data = await _gql(_topStreamsQuery, {"after": after});
     }
+    var connection = data?["streams"];
+    var edges = (connection?["edges"] as List?) ?? const [];
+    String? cursor;
+    if (connection?["pageInfo"]?["hasNextPage"] != false) {
+      for (var edge in edges.reversed) {
+        var value = edge?["cursor"];
+        if (value is String && value.isNotEmpty) {
+          cursor = value;
+          break;
+        }
+      }
+    }
+    return (_edgesToRooms(connection), cursor);
+  }
+
+  /// 观看人数靠前的分类（slug）
+  Future<List<String>> _topGames() async {
     var data = await _gql(
-      "query { streams(first: 30) { edges { node { $_streamFields } } } }",
+      "query { games(first: ${TwitchRecommendPager.maxGames}) { edges { node { slug } } } }",
     );
-    return LiveCategoryResult(
-      hasMore: false,
-      items: _edgesToRooms(data?["streams"]),
-    );
+    var edges = (data?["games"]?["edges"] as List?) ?? const [];
+    return [
+      for (var edge in edges)
+        if (edge?["node"]?["slug"] case String slug when slug.isNotEmpty) slug,
+    ];
+  }
+
+  /// 几个分类里各自的前 30 个直播，一次请求（每个分类一个别名）
+  Future<List<LiveRoomItem>> _gameStreams(List<String> slugs) async {
+    if (slugs.isEmpty) {
+      return const [];
+    }
+    var params = [
+      for (var i = 0; i < slugs.length; i++) "\$s$i: String!",
+    ].join(", ");
+    var fields = [
+      for (var i = 0; i < slugs.length; i++)
+        "g$i: game(slug: \$s$i) { streams(first: ${TwitchRecommendPager.pageSize}) { edges { node { $_streamFields } } } }",
+    ].join(" ");
+    var data = await _gql("query($params) { $fields }", {
+      for (var i = 0; i < slugs.length; i++) "s$i": slugs[i],
+    });
+    return [
+      for (var i = 0; i < slugs.length; i++)
+        ..._edgesToRooms(data?["g$i"]?["streams"]),
+    ];
   }
 
   @override

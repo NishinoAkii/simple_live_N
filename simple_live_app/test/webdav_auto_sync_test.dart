@@ -20,6 +20,8 @@ import 'package:simple_live_app/services/sync_backup_format.dart';
 import 'package:simple_live_app/services/webdav_archive.dart';
 import 'package:simple_live_app/services/sync_compat.dart';
 import 'package:simple_live_app/services/sync_vault.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_data.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_app/services/webdav_addresses.dart';
 import 'package:simple_live_app/services/webdav_auto_sync.dart';
 import 'package:simple_live_app/services/webdav_sync_service.dart';
@@ -173,6 +175,7 @@ void mobileFlowTests() {
   late WebDavSyncService service;
   late LocalStorageService storage;
   late List<String> toasts;
+  late WatchTimeService watchTime;
 
   Future<void> waitFor(bool Function() done, String what) async {
     for (var i = 0; i < 200; i++) {
@@ -231,6 +234,9 @@ void mobileFlowTests() {
     WebDavSyncService.uploadDelay = const Duration(hours: 1);
     toasts = [];
     WebDavSyncService.showToastText = toasts.add;
+    // 观看时长要在 WebDAV 同步之前注册（同步启动时订阅它的上传请求）
+    watchTime = Get.put(WatchTimeService());
+    await watchTime.init();
     service = Get.put(WebDavSyncService());
     service.onFirstFrame();
   });
@@ -725,6 +731,83 @@ void mobileFlowTests() {
       );
       expect(storage.getValue(LocalStorageService.kWebDAVUri, ''), active);
     });
+  });
+
+  List<int> zip(Map<String, Object> content) {
+    var archive = Archive();
+    content.forEach((name, value) {
+      var bytes = utf8.encode(jsonEncode(value));
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    });
+    return ZipEncoder().encode(archive);
+  }
+
+  WatchTimeData remoteWatchTime() => WatchTimeData.fromJson(remote()
+      .extraMap(SyncBackupFormat.historiesFile, SyncBackupFormat.watchTimeKey));
+
+  const watchedRoom = WatchTimeRoomInfo(
+    id: 'douyu_9',
+    siteId: 'douyu',
+    roomId: '9',
+    userName: '刚看的',
+  );
+
+  test('观看时长：看完一个直播间时先拉取（别的设备刚加的关注留着），再把时长传上去', () async {
+    await service.enable();
+    await DBService.instance.addFollow(follow('1'));
+    await waitFor(() => service.dataTime > 0, '时间戳更新');
+    lifecycle(AppLifecycleState.inactive);
+    await waitFor(() => files.containsKey(backupPath), '上传');
+    await waitFor(() => service.syncedTime == service.dataTime, '对齐');
+
+    // 别的设备加了一个关注，传了更新的存档
+    var newer = service.dataTime + 1000;
+    files[backupPath] = zip({
+      SyncBackupFormat.followsFile: {
+        'data': [follow('1').toJson(), follow('2').toJson()],
+        'ext': [],
+      },
+      SyncBackupFormat.historiesFile: {'data': [], 'ext': []},
+      SyncBackupFormat.settingsFile: {
+        'data': <String, dynamic>{},
+        'ext': <String, dynamic>{},
+        SyncBackupFormat.dataTimeKey: newer,
+      },
+    });
+
+    // 本机看完一个直播间：先拉取云端的新存档合并，再上传
+    await watchTime.record(watchedRoom, 1800000000, 1800000600, ended: true);
+    await waitFor(
+      () =>
+          service.syncedTime > newer && service.syncedTime == service.dataTime,
+      '拉取后上传',
+    );
+    expect(DBService.instance.followBox.containsKey('douyu_2'), isTrue);
+    expect(remote().followCount, 2);
+    expect(remoteWatchTime().rooms['douyu_9']!.total, 600);
+    lifecycle(AppLifecycleState.resumed);
+    await service.pullIfNewer();
+  });
+
+  test('观看时长：切到后台时正在看的直播间记到现在，传上去', () async {
+    await service.enable();
+    var now = 1800000000;
+    var recorder = WatchTimeRecorder(service: watchTime, clock: () => now);
+    recorder.update(watchedRoom);
+    // 不到两次计时的间隔（隔得太久算睡眠，不计入）
+    now += 60;
+    lifecycle(AppLifecycleState.paused);
+    await waitFor(
+      () =>
+          files.containsKey(backupPath) &&
+          remoteWatchTime().rooms['douyu_9']?.total == 60,
+      '上传',
+    );
+    // 后台还在播：接着计时
+    expect(recorder.watching, isTrue);
+    recorder.dispose();
+    lifecycle(AppLifecycleState.resumed);
+    await service.pullIfNewer();
   });
 
   test('关掉开关后不再上传', () async {

@@ -58,6 +58,8 @@ import 'package:simple_live_app/widgets/follow_actions_sheet.dart';
 import 'package:simple_live_app/services/chat_users/room_user_blocks.dart';
 import 'package:simple_live_app/services/ios_pip/ios_pip_session.dart';
 import 'package:simple_live_app/services/webdav_sync_service.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_data.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_app/services/obs_bridge/ass_writer.dart';
 import 'package:simple_live_app/services/obs_bridge/danmaku_recorder.dart';
 import 'package:simple_live_app/services/obs_bridge/obs_bridge_service.dart';
@@ -307,6 +309,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   int _roomGeneration = 0;
   int get roomGeneration => _roomGeneration;
 
+  /// 观看时长（只算本 App 里的）：读到了这个直播间的信息、主播在播（或轮播）、
+  /// 没有暂停时计时
+  final WatchTimeRecorder _watchTime = WatchTimeRecorder();
+  Worker? _watchTimeWorker;
+
   @override
   void onInit() {
     WidgetsBinding.instance.addObserver(this);
@@ -367,6 +374,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     initPlaybackWatchdog();
     initLivePause();
+    _watchTimeWorker = everAll(
+      [detail, liveStatus, livePause.paused, rxRoomId, rxSite],
+      (_) => _updateWatchTime(),
+    );
     initRelayServed();
     initListenMode();
     initSuperChatTimer();
@@ -1318,6 +1329,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       liveStatus.value = detail.value!.status || detail.value!.isRecord;
       _detailKey = "${site.id}|$roomId";
       _onRoomInfoChanged();
+      _updateWatchTime();
       if (liveStatus.value) {
         getPlayQualites();
       }
@@ -3402,6 +3414,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
     rxSite.value = site;
     rxRoomId.value = roomId;
+    // 原来那个直播间的观看时长记到现在
+    _updateWatchTime();
     // 多开：现在的清晰度还是原来那个直播间的，读到新的以后才报（主窗口记的也一样）
     _qualityRoom = null;
     // 给原来那个直播间留的清晰度不带到新的直播间
@@ -3548,6 +3562,28 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
   }
 
+  /// 观看时长：读到了这个直播间的信息、主播在播（或轮播）、没有暂停时算在看
+  void _updateWatchTime() {
+    var room = detail.value;
+    if (isClosed ||
+        room == null ||
+        _detailKey != "${site.id}|$roomId" ||
+        !liveStatus.value ||
+        livePause.paused.value) {
+      _watchTime.update(null);
+      return;
+    }
+    _watchTime.update(
+      WatchTimeRoomInfo(
+        id: "${site.id}_$roomId",
+        siteId: site.id,
+        roomId: roomId,
+        userName: room.userName,
+        face: room.userAvatar,
+      ),
+    );
+  }
+
   /// 弹幕设置按平台、按直播间记忆：告诉设置现在看的是哪个直播间
   late final String _danmuContextId = "live:${identityHashCode(this)}";
   void _enterRoomContext() {
@@ -3609,6 +3645,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _danmakuModeWorker?.dispose();
     _chatKeepWorker?.dispose();
     _obsRoomWorker?.dispose();
+    // 观看时长记完这一段
+    _watchTimeWorker?.dispose();
+    _watchTime.dispose();
     _obs?.detach(this);
     disposeListenMode();
     stopAssRecording(closing: true);

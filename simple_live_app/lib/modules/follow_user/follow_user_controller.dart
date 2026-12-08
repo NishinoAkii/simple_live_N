@@ -82,6 +82,8 @@ class FollowUserController extends BasePageController<FollowUser> {
     if (page > 1) {
       return Future.value([]);
     }
+    // 关注一次全部列出，没有下一页
+    lastPageHasMore = false;
     if (filterMode.value.tag == "全部") {
       return present(FollowService.instance.followList.value);
     } else if (filterMode.value.tag == "直播中") {

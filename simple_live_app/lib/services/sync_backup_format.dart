@@ -18,6 +18,9 @@ import 'package:archive/archive.dart';
 class SyncBackupFormat {
   static const String extKey = "ext";
 
+  /// 观看记录文件里的直播间观看时长（见 WatchTimeData）
+  static const String watchTimeKey = "watchTime";
+
   /// 设置文件里的直播源：订阅地址与已安装的源（地址、版本），
   /// 有这一项说明备份来自支持直播源的版本，直播源平台的数据在 [scriptsKey] 里
   static const String liveSourcesKey = "liveSourceSync";

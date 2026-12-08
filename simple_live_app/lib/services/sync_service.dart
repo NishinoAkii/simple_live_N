@@ -25,6 +25,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
 import 'package:simple_live_app/services/sync_lan_crypto.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:uuid/uuid.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 
@@ -33,6 +34,9 @@ const kSyncFeatureLiveSources = "live_sources";
 
 /// 局域网同步：支持屏蔽的人（永久的）和备注（只在本版本之间）
 const kSyncFeatureChatUsers = "chat_users";
+
+/// 局域网同步：支持直播间观看时长（只在本版本之间）
+const kSyncFeatureWatchTime = "watch_time";
 
 class SyncService extends GetxService {
   static SyncService get instance => Get.find<SyncService>();
@@ -222,6 +226,7 @@ class SyncService extends GetxService {
       serverRouter.post('/sync/live_sources', _syncLiveSourcesRequest);
       serverRouter.post('/sync/blocked_word', _syncBlockedWordReuqest);
       serverRouter.post('/sync/chat_users', _syncChatUsersRequest);
+      serverRouter.post('/sync/watch_time', _syncWatchTimeRequest);
       serverRouter.post('/sync/account/bilibili', _syncBiliAccountReuqest);
 
       _lanCrypto = LanSyncCrypto();
@@ -297,6 +302,7 @@ class SyncService extends GetxService {
       'features': [
         kSyncFeatureLiveSources,
         if (ChatUsersService.maybeInstance != null) kSyncFeatureChatUsers,
+        if (WatchTimeService.maybeInstance != null) kSyncFeatureWatchTime,
         if (_lanCrypto != null) LanSyncCrypto.feature,
       ],
       if (_lanCrypto != null) LanSyncCrypto.infoKey: _lanCrypto!.publicKey,
@@ -405,6 +411,29 @@ class SyncService extends GetxService {
 
       SmartDialog.showToast('已同步观看记录'.t);
       EventBus.instance.emit(Constant.kUpdateHistory, 0);
+      return toJsonResponse({
+        'status': true,
+        'message': 'success',
+      });
+    } catch (e) {
+      return toJsonResponse({
+        'status': false,
+        'message': e.toString(),
+      });
+    }
+  }
+
+  /// 同步直播间观看时长（仅本版本之间）：和本机的合并，同一时间看的只算一次；
+  /// 选了覆盖时换成对方的
+  Future<shelf.Response> _syncWatchTimeRequest(shelf.Request request) async {
+    try {
+      var service = WatchTimeService.maybeInstance;
+      if (service == null) {
+        throw "不支持同步观看时长".t;
+      }
+      var overlay = request.requestedUri.queryParameters['overlay'] == '1';
+      var jsonBody = json.decode(await request.readAsString());
+      await service.importSync(jsonBody, replace: overlay);
       return toJsonResponse({
         'status': true,
         'message': 'success',

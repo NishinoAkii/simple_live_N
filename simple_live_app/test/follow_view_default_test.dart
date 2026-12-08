@@ -10,7 +10,8 @@ import 'fakes/follow_fakes.dart';
 
 /// 关注页的硬性要求：默认设置下，页面上看得见的东西和改之前一样。
 /// 参照文件 fixtures/follow_page_default.txt 是在改动之前的代码上
-/// 用 --dart-define=WRITE_FOLLOW_TREE=true 跑这个测试写出来的
+/// 用 --dart-define=WRITE_FOLLOW_TREE=true 跑这个测试写出来的。
+/// 1.27.12 起只有一页的列表不显示“加载更多”，参照文件里去掉了这个按钮（两处各三行）
 void main() {
   const write = bool.fromEnvironment("WRITE_FOLLOW_TREE");
   const fixture = "test/fixtures/follow_page_default.txt";

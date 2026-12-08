@@ -98,7 +98,14 @@ void main() {
       );
       var result = douyinCategoryRooms(data);
       expect(result.items.length, 2);
-      expect(result.hasMore, isFalse);
+      // 一页不满 15 个也当还有下一页（读到空页为止）
+      expect(result.hasMore, isTrue);
+      expect(
+        douyinCategoryRooms({
+          "data": {"count": 15, "offset": 30, "data": []},
+        }).hasMore,
+        isFalse,
+      );
       var first = result.items.first;
       expect(first.roomId, "240694364757");
       expect(first.userName, "王者荣耀皓楠");

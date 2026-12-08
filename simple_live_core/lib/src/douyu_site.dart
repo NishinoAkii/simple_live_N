@@ -33,6 +33,17 @@ import 'package:crypto/crypto.dart';
 import 'package:html_unescape/html_unescape.dart';
 import 'package:simple_live_core/src/scripts/douyu_sign.dart';
 
+/// 首页、分类第 [page] 页之后还有没有。分类的 pgcnt 是总页数；
+/// 首页（allpage）的 pgcnt 一直是 0，这时这一页有直播间就当作还有
+bool douyuHasMore(dynamic data, int page) {
+  var pages = data is Map ? data['pgcnt'] : null;
+  if (pages is num && pages > 0) {
+    return page < pages;
+  }
+  var list = data is Map ? data['rl'] : null;
+  return list is List && list.isNotEmpty;
+}
+
 class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
   @override
   String id = "douyu";
@@ -125,8 +136,10 @@ class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
       );
       items.add(roomItem);
     }
-    var hasMore = page < result['data']['pgcnt'];
-    return LiveCategoryResult(hasMore: hasMore, items: items);
+    return LiveCategoryResult(
+      hasMore: douyuHasMore(result['data'], page),
+      items: items,
+    );
   }
 
   static const String _playUserAgent =
@@ -469,8 +482,10 @@ class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
       );
       items.add(roomItem);
     }
-    var hasMore = page < result['data']['pgcnt'];
-    return LiveCategoryResult(hasMore: hasMore, items: items);
+    return LiveCategoryResult(
+      hasMore: douyuHasMore(result['data'], page),
+      items: items,
+    );
   }
 
   @override

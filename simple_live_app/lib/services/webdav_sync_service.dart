@@ -23,6 +23,7 @@ import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_app/services/sync_backup_format.dart';
 import 'package:simple_live_app/services/sync_compat.dart';
 import 'package:simple_live_app/services/sync_vault.dart';
+import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 import 'package:simple_live_app/services/webdav_archive.dart';
 import 'package:simple_live_app/services/webdav_auto_sync.dart';
 import 'package:window_manager/window_manager.dart';
@@ -115,6 +116,12 @@ class WebDavSyncService extends GetxService
     ]) {
       _subscriptions.add(stream.listen((_) => _touch()));
     }
+    // 观看时长每 30 秒记一次，不算存档变化；看完一个直播间时另外上传（见 _uploadWatchTime）
+    if (WatchTimeService.maybeInstance case var watchTime?) {
+      _subscriptions.add(
+        watchTime.uploadRequests.listen((_) => unawaited(_uploadWatchTime())),
+      );
+    }
     _storage.onSettingChanged = (key) {
       if (SyncCompat.isAutoSyncedSetting(
         key,
@@ -180,6 +187,34 @@ class WebDavSyncService extends GetxService
         () => unawaited(pushIfNewer(showError: true)),
       );
     }
+  }
+
+  /// 观看时长有新的（看完一个直播间、要退出、切到后台）：先和云端比一次，别的设备传过新的
+  /// 就先拉下来合并，再算本机有改动、上传。直接算本机有改动的话，本机的时间戳总比云端新，
+  /// 会盖掉别的设备刚改的关注
+  Future<void> _uploadWatchTime() async {
+    if (!_ready || !enabled || _passive) {
+      return;
+    }
+    try {
+      await _enqueue(_pull);
+    } catch (e) {
+      // 连不上：时长留在本机，下次再传
+      Log.w("WebDAV 同步观看时长失败：$e");
+      WatchTimeService.maybeInstance?.markPending();
+      return;
+    }
+    _touch();
+    await pushIfNewer();
+  }
+
+  /// 退出、切到后台之前：正在看的直播间时长记到现在，有新的就先和云端比一次再传
+  Future<void> _pushWithWatchTime() async {
+    var watchTime = WatchTimeService.maybeInstance;
+    if (watchTime != null && await watchTime.settle()) {
+      await _uploadWatchTime();
+    }
+    await pushIfNewer();
   }
 
   /// 同步自己写入数据时不算本机有改动
@@ -364,7 +399,7 @@ class WebDavSyncService extends GetxService
     }
     await ActivePlayers.pauseAll();
     try {
-      await pushIfNewer().timeout(_exitBudget);
+      await _pushWithWatchTime().timeout(_exitBudget);
     } catch (e) {
       Log.w("退出时上传超时：$e");
     }
@@ -618,7 +653,7 @@ class WebDavSyncService extends GetxService
       unawaited(pushIfNewer());
     } else if (state == AppLifecycleState.paused) {
       _backgroundAt = DateTime.now();
-      unawaited(pushIfNewer());
+      unawaited(_pushWithWatchTime());
     } else if (state == AppLifecycleState.resumed) {
       var at = _backgroundAt;
       _backgroundAt = null;
