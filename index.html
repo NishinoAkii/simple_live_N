@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>simple_live_N：Simple Live 修改版，跨平台看直播</title>
 <meta name="description" content="simple_live_N 是 Simple Live 的修改版，依照 GPL-3.0 发布，永久免费。支持虎牙、斗鱼、哔哩哔哩、抖音、Twitch、Kick、YouTube 直播，以及直播源订阅、多设备同步和多语言界面；提供 Android、Android TV、iOS、Windows、macOS 和 Linux 版本。">
-<link rel="canonical" href="https://nishinoakii.github.io/simple_live_N/">
-<link rel="alternate" hreflang="zh-CN" href="https://nishinoakii.github.io/simple_live_N/">
-<link rel="alternate" hreflang="en" href="https://nishinoakii.github.io/simple_live_N/en/">
-<link rel="alternate" hreflang="x-default" href="https://nishinoakii.github.io/simple_live_N/">
+<link rel="canonical" href="https://nishinoakii.github.io/dart_simple_live_N/">
+<link rel="alternate" hreflang="zh-CN" href="https://nishinoakii.github.io/dart_simple_live_N/">
+<link rel="alternate" hreflang="en" href="https://nishinoakii.github.io/dart_simple_live_N/en/">
+<link rel="alternate" hreflang="x-default" href="https://nishinoakii.github.io/dart_simple_live_N/">
 <link rel="icon" href="assets/logo.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="simple_live_N：Simple Live 修改版">
 <meta property="og:description" content="跨平台看直播：虎牙、斗鱼、哔哩哔哩、抖音、Twitch、Kick、YouTube，支持直播源订阅和多设备同步。">
-<meta property="og:url" content="https://nishinoakii.github.io/simple_live_N/">
-<meta property="og:image" content="https://nishinoakii.github.io/simple_live_N/assets/screenshot_n_home.jpg">
+<meta property="og:url" content="https://nishinoakii.github.io/dart_simple_live_N/">
+<meta property="og:image" content="https://nishinoakii.github.io/dart_simple_live_N/assets/screenshot_n_home.jpg">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -25,9 +25,9 @@
   "applicationCategory": "MultimediaApplication",
   "operatingSystem": "Android, Android TV, iOS, Windows, macOS, Linux",
   "license": "https://www.gnu.org/licenses/gpl-3.0.html",
-  "url": "https://nishinoakii.github.io/simple_live_N/",
-  "downloadUrl": "https://github.com/NishinoAkii/simple_live_N/releases",
-  "codeRepository": "https://github.com/NishinoAkii/simple_live_N",
+  "url": "https://nishinoakii.github.io/dart_simple_live_N/",
+  "downloadUrl": "https://github.com/NishinoAkii/dart_simple_live_N/releases",
+  "codeRepository": "https://github.com/NishinoAkii/dart_simple_live_N",
   "isBasedOn": "https://github.com/xiaoyaocz/dart_simple_live",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CNY" }
 }
@@ -86,9 +86,9 @@ footer { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 
 </header>
 
 <div class="actions">
-  <a class="btn primary" href="https://github.com/NishinoAkii/simple_live_N/releases/latest">下载最新版本</a>
-  <a class="btn" href="https://github.com/NishinoAkii/simple_live_N">GitHub 仓库</a>
-  <a class="btn" href="https://github.com/NishinoAkii/simple_live_N-sources">直播源订阅</a>
+  <a class="btn primary" href="https://github.com/NishinoAkii/dart_simple_live_N/releases/latest">下载最新版本</a>
+  <a class="btn" href="https://github.com/NishinoAkii/dart_simple_live_N">GitHub 仓库</a>
+  <a class="btn" href="https://github.com/NishinoAkii/dart_simple_live_N-sources">直播源订阅</a>
 </div>
 
 <section>
@@ -99,7 +99,7 @@ footer { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 
 <section>
   <h2>主要新功能</h2>
   <ul>
-    <li><a href="https://github.com/NishinoAkii/simple_live_N-sources">直播源订阅</a>：每个平台由一个脚本接入，脚本更新后无需重新安装 App；“全部更新”可一次检查并更新所有订阅中的直播源。</li>
+    <li><a href="https://github.com/NishinoAkii/dart_simple_live_N-sources">直播源订阅</a>：每个平台由一个脚本接入，脚本更新后无需重新安装 App；“全部更新”可一次检查并更新所有订阅中的直播源。</li>
     <li>清晰度与登录：可选择获取清晰度和播放地址时是否使用登录账号，登录后可观看需要登录的清晰度；平台实际提供的清晰度与所选不同时，聊天区会显示提示。YouTube 直播支持 1440p 和 4K。</li>
     <li>追帧加速：画面落后时适当提高播放速度，使画面接近实时。</li>
     <li>多设备同步：关注、观看记录、设置和直播源订阅通过 WebDAV 或局域网同步，不同时区的设备之间按本机时区换算时间。</li>
@@ -134,7 +134,7 @@ footer { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 
     <tr><th>macOS</th><td>macOS 12.0 或更高版本。</td></tr>
     <tr><th>Linux</th><td>x64，Ubuntu 24.04、Debian 13 或同等较新的发行版（需要 libmpv.so.2）。</td></tr>
   </table>
-  <p style="margin-top:10px">各系统的详细要求见 <a href="https://github.com/NishinoAkii/simple_live_N#运行要求">README</a>，各版本的更新内容见 <a href="https://github.com/NishinoAkii/simple_live_N/releases">Releases</a>。</p>
+  <p style="margin-top:10px">各系统的详细要求见 <a href="https://github.com/NishinoAkii/dart_simple_live_N#运行要求">README</a>，各版本的更新内容见 <a href="https://github.com/NishinoAkii/dart_simple_live_N/releases">Releases</a>。</p>
 </section>
 
 <section>
@@ -147,7 +147,7 @@ footer { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 
 </section>
 
 <footer>
-  依照 <a href="https://github.com/NishinoAkii/simple_live_N/blob/main/LICENSE">GPL-3.0</a> 发布 · 基于 <a href="https://github.com/xiaoyaocz/dart_simple_live">xiaoyaocz/dart_simple_live</a>
+  依照 <a href="https://github.com/NishinoAkii/dart_simple_live_N/blob/main/LICENSE">GPL-3.0</a> 发布 · 基于 <a href="https://github.com/xiaoyaocz/dart_simple_live">xiaoyaocz/dart_simple_live</a>
 </footer>
 </main>
 </body>
