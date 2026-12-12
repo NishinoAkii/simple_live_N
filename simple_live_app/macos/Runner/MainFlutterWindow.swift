@@ -15,6 +15,8 @@ class MainFlutterWindow: NSWindow {
     // 录屏、复制截图（ScreenCapture.swift）
     screenCapture = ScreenCaptureChannel(
       messenger: flutterViewController.engine.binaryMessenger, window: self)
+    // 从外部打开直播间：本 App 的链接（AppDelegate.swift 的 OpenLinkChannel）
+    OpenLinkChannel.shared.attach(registrar: flutterViewController.registrar(forPlugin: "OpenLink"))
 
     super.awakeFromNib()
   }

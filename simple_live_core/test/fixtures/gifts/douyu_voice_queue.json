@@ -1,0 +1,8 @@
+{
+ "error": 0,
+ "data": [
+  "{\"voiceRecordId\": \"2100000000000000002\", \"uid\": 10002, \"userNick\": \"用户B\", \"userIcon\": \"https://apic.douyucdn.cn/upload/avatar_v3/202001/ffffffffffffffffffffffffffff0009_big.jpg\", \"content\": \"测试留言2\", \"price\": 3000, \"realPrice\": 3000, \"hoverTime\": 60, \"expireV2At\": 1768789222}",
+  "{\"voiceRecordId\": \"2100000000000000020\", \"userNick\": \"用户T\", \"userIcon\": \"\", \"content\": \"免费的\", \"price\": 5000, \"realPrice\": 0, \"hoverTime\": 120, \"expireV2At\": 1797057520}",
+  "not json"
+ ]
+}

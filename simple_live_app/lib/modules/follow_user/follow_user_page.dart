@@ -7,6 +7,10 @@ import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
+import 'package:simple_live_app/modules/follow_user/follow_dialogs.dart';
+import 'package:simple_live_app/modules/follow_user/follow_migrate_page.dart';
+import 'package:simple_live_app/modules/follow_user/follow_order_page.dart';
+import 'package:simple_live_app/modules/follow_user/follow_tidy_page.dart';
 import 'package:simple_live_app/modules/follow_user/follow_user_controller.dart';
 import 'package:simple_live_app/modules/follow_user/follow_view_widgets.dart';
 import 'package:simple_live_app/routes/app_navigation.dart';
@@ -122,6 +126,18 @@ class FollowUserPage extends GetView<FollowUserController> {
                     ],
                   ),
                 ),
+                // 整理：列出很久没看的关注，选几个一起取消
+                PopupMenuItem(
+                  value: 12,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Remix.brush_line),
+                      AppStyle.hGap12,
+                      Text("整理关注".t),
+                    ],
+                  ),
+                ),
                 // 显示方式：放在原来几项的后面，原来的位置不变
                 const PopupMenuDivider(),
                 ..._viewMenuItems(context),
@@ -152,6 +168,10 @@ class FollowUserPage extends GetView<FollowUserController> {
                 pickSortMode();
               } else if (value == 11) {
                 pickStyle();
+              } else if (value == 12) {
+                Get.to(() => const FollowTidyPage());
+              } else if (value == 13) {
+                openOrderPage();
               }
             },
           ),
@@ -190,6 +210,17 @@ class FollowUserPage extends GetView<FollowUserController> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // 有特别关注时最前面多一个“特别关注”，和下面的标签一起筛
+                    if (controller.showSpecialChip) ...[
+                      FilterChip(
+                        avatar: const FollowSpecialMark(),
+                        label: Text("特别关注".t),
+                        showCheckmark: false,
+                        selected: controller.view.specialOnly.value,
+                        onSelected: controller.setSpecialOnly,
+                      ),
+                      AppStyle.hGap8,
+                    ],
                     for (var (i, option) in controller.tagList.indexed) ...[
                       if (i > 0) AppStyle.hGap8,
                       ChoiceChip(
@@ -259,7 +290,13 @@ class FollowUserPage extends GetView<FollowUserController> {
       item,
       onUnfollow: () => controller.removeItem(item),
       onSetTag: () => setFollowTagDialog(item),
+      onMigrate: () => Get.to(() => FollowMigratePage(item: item)),
     );
+  }
+
+  /// 手动排序的拖动页面
+  void openOrderPage() {
+    Get.to(() => FollowOrderPage(controller: controller));
   }
 
   /// 分组、紧凑、卡片样式，以及搜不到时的提示。默认的列表返回 null
@@ -353,6 +390,7 @@ class FollowUserPage extends GetView<FollowUserController> {
         FollowViewSettings.sortStarted: "最近开播".t,
         FollowViewSettings.sortAdded: "最近关注".t,
         FollowViewSettings.sortName: "按名字".t,
+        FollowViewSettings.sortManual: "手动##sort".t,
       };
 
   static Map<String, String> get styleLabels => {
@@ -402,6 +440,8 @@ class FollowUserPage extends GetView<FollowUserController> {
             current: groupModeLabels[view.groupMode.value]),
       item(10, Remix.sort_desc, "排序".t,
           current: sortLabels[view.sortMode.value]),
+      if (view.sortMode.value == FollowViewSettings.sortManual)
+        item(13, Remix.drag_move_2_line, "调整顺序".t),
       item(11, Remix.layout_grid_line, "显示样式".t,
           current: styleLabels[view.style.value]),
     ];
@@ -422,7 +462,13 @@ class FollowUserPage extends GetView<FollowUserController> {
       controller.view.sortMode.value,
       title: "排序".t,
     );
-    if (value != null) controller.setSortMode(value);
+    if (value == null) return;
+    var before = controller.view.sortMode.value;
+    controller.setSortMode(value);
+    // 刚选了“手动”：打开拖动页面排顺序
+    if (value == FollowViewSettings.sortManual && before != value) {
+      openOrderPage();
+    }
   }
 
   Future<void> pickStyle() async {
@@ -434,95 +480,15 @@ class FollowUserPage extends GetView<FollowUserController> {
     if (value != null) controller.setStyle(value);
   }
 
-  void setFollowTagDialog(FollowUser item) {
-    /// 控制单选ui
-    List<FollowUserTag> copiedList = [
-      controller.tagList.first,
-      ...controller.tagList.skip(3),
-    ];
-    Rx<FollowUserTag> checkTag =
-        controller.tagList.indexOf(controller.filterMode.value) < 3
-            ? copiedList.first.obs
-            : controller.filterMode.value.obs;
-    final ScrollController scrollController = ScrollController();
-    Get.dialog(
-      AlertDialog(
-        contentPadding: const EdgeInsets.all(16.0),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12.0),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 标题栏
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '设置标签'.t,
-                  style: const TextStyle(
-                    fontSize: 18,
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(
-                    Icons.check,
-                  ),
-                  onPressed: () {
-                    controller.setItemTag(item, checkTag.value);
-                    Get.back();
-                  },
-                ),
-              ],
-            ),
-            const Divider(),
-            Obx(
-              () {
-                int selectedIndex = copiedList.indexOf(checkTag.value);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (selectedIndex >= 0) {
-                    scrollController.animateTo(
-                      selectedIndex * 60.0, // 假设每项高度为 60
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeInOut,
-                    );
-                  }
-                });
-                return SizedBox(
-                  height: 300,
-                  width: 300,
-                  child: RadioGroup(
-                    groupValue: checkTag.value,
-                    onChanged: (value) {
-                      checkTag.value = value!;
-                    },
-                    child: ListView.builder(
-                      controller: scrollController,
-                      itemCount: copiedList.length,
-                      itemBuilder: (context, index) {
-                        var tagItem = copiedList[index];
-                        return Container(
-                          decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(
-                                  color: Colors.grey.shade300, width: 1.0),
-                            ),
-                          ),
-                          child: RadioListTile<FollowUserTag>(
-                            title: Text(followTagLabel(tagItem.tag)),
-                            value: tagItem,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
+  /// 设置标签：可以选几个，在每个选中的标签分组里都显示
+  Future<void> setFollowTagDialog(FollowUser item) async {
+    var result = await Get.dialog<Set<String>>(FollowTagsDialog(
+      tags: controller.userTagList.toList(),
+      selected: {for (var t in controller.tagsOf(item)) t.id},
+    ));
+    if (result != null) {
+      controller.setItemTags(item, result);
+    }
   }
 
   void showTagsManager() {

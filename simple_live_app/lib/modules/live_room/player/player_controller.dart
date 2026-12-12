@@ -24,6 +24,7 @@ import 'package:simple_live_app/app/multi_window/window_set.dart';
 import 'package:simple_live_app/app/player_lock.dart';
 import 'package:simple_live_app/app/player_mute.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/app/volume_boost.dart';
 import 'package:simple_live_app/app/window_geometry.dart';
 import 'package:simple_live_app/app/window_memory.dart';
 import 'package:simple_live_app/app/window_pin.dart';
@@ -52,6 +53,7 @@ mixin PlayerMixin {
   /// 初始化播放器并设置 ao 参数
   Future<void> initializePlayer() async {
     ActivePlayers.add(player);
+    await VolumeBoost.apply(player);
     var pp = player.platform as NativePlayer;
     // 设置音频输出驱动
     if (AppSettingsController.instance.customPlayerOutput.value) {
@@ -728,7 +730,8 @@ mixin PlayerGestureControlMixin
     verticalDragging = true;
     showGestureTip.value = true;
     if (PlayerDragAdjust.usesSystemVolume) {
-      _currentVolume = await VolumeController.instance.getVolume();
+      _currentVolume =
+          VolumeBoost.phoneStart(await VolumeController.instance.getVolume());
     } else {
       _currentVolume = AppSettingsController.instance.playerVolume.value / 100;
     }
@@ -779,8 +782,9 @@ mixin PlayerGestureControlMixin
     } else {
       value = ((dy - verStartPosition) / _dragRange);
       seek = value.abs() + _currentVolume;
-      if (seek > 1) {
-        seek = 1;
+      // 开了音量增强时能滑过 100%
+      if (seek > VolumeBoost.dragMax) {
+        seek = VolumeBoost.dragMax;
       }
     }
     int volume = _convertVolume((seek * 100).round());
@@ -801,7 +805,21 @@ mixin PlayerGestureControlMixin
   Future _realSetVolume(int volume) async {
     Log.logPrint(volume);
     if (PlayerDragAdjust.usesSystemVolume) {
-      VolumeController.instance.setVolume(volume / 100);
+      // 100% 以内是系统音量；以上系统音量开满，加播放器增益
+      var split = VolumeBoost.phoneSplit(volume);
+      VolumeController.instance.setVolume(split.system);
+      if (split.gain != VolumeBoost.phoneGain) {
+        VolumeBoost.phoneGain = split.gain;
+        var room = this is PlayerController ? this as PlayerController : null;
+        if (room != null && room.muted.value) {
+          // 静音时滑过 100%：取消静音
+          if (split.gain > 100) {
+            room.setMuted(false);
+          }
+        } else {
+          player.setVolume(PlayerMute.outputVolume);
+        }
+      }
     } else {
       AppSettingsController.instance.setPlayerVolume(volume.toDouble());
       player.setVolume(volume.toDouble());
@@ -929,7 +947,10 @@ class PlayerController extends BaseController
     initStream();
     // 进了全屏才认出视频是竖的（或横的）：再转一次
     _orientationWorker = ever<bool>(isVertical, (_) => orienter.videoChanged());
-    //设置音量（手机上开满，音量由系统管）
+    //设置音量（手机上开满，音量由系统管；音量增强的增益从 100% 起）。
+    // 先设音量上限，否则超过 130% 的音量无效
+    VolumeBoost.phoneGain = 100;
+    unawaited(VolumeBoost.apply(player));
     player.setVolume(PlayerMute.outputVolume);
     if (PlayerDragAdjust.usesSystemVolume) {
       try {

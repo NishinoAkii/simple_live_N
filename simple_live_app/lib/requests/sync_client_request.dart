@@ -135,6 +135,29 @@ class SyncClientRequest {
     }
   }
 
+  /// 关注的备注、置顶、手动顺序和特别关注（仅本版本之间）：对方和它的合并，
+  /// [overlay] 时换成本机的
+  Future<bool> syncFollowMeta(
+    SyncClinet client,
+    dynamic body, {
+    bool overlay = false,
+  }) async {
+    var data = await _post(
+      client,
+      "/sync/follow_meta",
+      data: body,
+      queryParameters: {
+        'overlay': overlay ? '1' : '0',
+      },
+    );
+
+    if (data["status"]) {
+      return true;
+    } else {
+      throw data["message"];
+    }
+  }
+
   /// 直播源（仅本版本之间）：对方补上订阅，从地址安装没有的源
   Future<bool> syncLiveSources(SyncClinet client, dynamic body) async {
     var data = await _post(

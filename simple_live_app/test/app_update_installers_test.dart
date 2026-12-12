@@ -659,33 +659,20 @@ void main() {
   });
 
   group("iOS", () {
-    const ipa =
-        "https://objects.githubusercontent.com/x/a.ipa?X-Amz-Signature=ab%2F&response-content-disposition=attachment";
-
-    test("安装链接：网址整段编码", () {
+    test("安装链接：网址整段编码（其余见 app_update_ios_test.dart）", () {
+      const ipa =
+          "https://objects.githubusercontent.com/x/a.ipa?X-Amz-Signature=ab%2F&response-content-disposition=attachment";
       var encoded = Uri.encodeComponent(ipa);
-      expect(IosInstaller.storeUrl(IosInstallTarget.trollStore, ipa).toString(),
+      expect(IosInstaller.storeUrl("apple-magnifier", ipa).toString(),
           "apple-magnifier://install?url=$encoded");
-      expect(IosInstaller.storeUrl(IosInstallTarget.altStore, ipa).toString(),
+      expect(IosInstaller.storeUrl("altstore", ipa).toString(),
           "altstore://install?url=$encoded");
-      expect(IosInstaller.storeUrl(IosInstallTarget.sideStore, ipa).toString(),
+      expect(IosInstaller.storeUrl("sidestore", ipa).toString(),
           "sidestore://install?url=$encoded");
-      expect(IosInstaller.storeUrl(IosInstallTarget.share, ipa), isNull);
-      expect(IosInstaller.storeUrl(IosInstallTarget.auto, ipa), isNull);
       // 商店读到的还是原来的网址
-      var uri = IosInstaller.storeUrl(IosInstallTarget.trollStore, ipa)!;
-      expect(uri.queryParameters["url"], ipa);
-    });
-
-    test("自动依次试三个商店；分享不试；指定了只试那一个", () {
-      expect(IosInstaller.storesFor(IosInstallTarget.auto), [
-        IosInstallTarget.trollStore,
-        IosInstallTarget.altStore,
-        IosInstallTarget.sideStore,
-      ]);
-      expect(IosInstaller.storesFor(IosInstallTarget.share), isEmpty);
-      expect(IosInstaller.storesFor(IosInstallTarget.altStore),
-          [IosInstallTarget.altStore]);
+      expect(
+          IosInstaller.storeUrl("apple-magnifier", ipa).queryParameters["url"],
+          ipa);
     });
 
     test("安装方式只存本机；不认识的按自动", () {

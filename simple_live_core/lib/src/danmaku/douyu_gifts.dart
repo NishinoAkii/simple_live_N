@@ -172,6 +172,17 @@ class DouyuGiftCombos {
   }
 }
 
+/// 斗鱼付费礼物和高能弹幕的配对标识：同一个人、同样的金额（分）。
+/// 付费的高能弹幕如果也作为礼物广播，礼物页合计时按它只算一次。
+/// 没有送礼人或金额时为 null
+String? douyuPaidKey(Object? uid, int fen) {
+  var id = "${uid ?? ""}".trim();
+  if (id.isEmpty || id == "0" || fen <= 0) {
+    return null;
+  }
+  return "douyu:$id:$fen";
+}
+
 /// 把一条 dgb 消息解析成 [LiveGiftMessage]。
 ///
 /// - [info]：查到的礼物信息，没查到时用消息里的 gfn，没有图片；
@@ -227,6 +238,10 @@ LiveGiftMessage? parseDouyuGift(
     priceText: priceText,
     time: time,
     userId: liveUserId(uid),
+    // 单价和高能弹幕的实付相同时可能是同一次购买（见 [douyuPaidKey]）
+    itemKey: paid && info != null && !info.yuwan
+        ? douyuPaidKey(uid, info.price)
+        : null,
   );
 }
 

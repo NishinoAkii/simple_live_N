@@ -7,9 +7,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        想接入新的直播平台时，可以先写成直播源脚本，编写方法见 [GUIDE](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/GUIDE.md)。
+        想接入新的直播平台时，可以先写成直播源脚本，编写方法见 [GUIDE](https://github.com/NishinoAkii/dart_simple_live_N-sources/blob/main/GUIDE.md)。
 
-        To support a new platform, consider writing a live source script first. See the [guide](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/GUIDE.en.md).
+        To support a new platform, consider writing a live source script first. See the [guide](https://github.com/NishinoAkii/dart_simple_live_N-sources/blob/main/GUIDE.en.md).
 
   - type: textarea
     id: proposal

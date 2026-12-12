@@ -303,7 +303,7 @@ class MinePage extends StatelessWidget {
                   ),
                   onTap: () {
                     launchUrlString(
-                      "https://github.com/NishinoAkii/simple_live_N",
+                      "https://github.com/NishinoAkii/dart_simple_live_N",
                       mode: LaunchMode.externalApplication,
                     );
                   },

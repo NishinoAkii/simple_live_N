@@ -312,7 +312,7 @@ void main() {
 
     test("清晰度列表：让斗鱼自己挑一档，只用它列出来的清晰度和线路", () async {
       var list = await site.getPlayQualites(detail: _room());
-      expect(list.map((e) => e.quality), ["原画2K60", "蓝光4M", "超清", "高清"]);
+      expect(list.map((e) => e.quality), ["原画2K60", "蓝光4M", "超清", "高清", "仅音频"]);
       expect(douyu.requests.single.url, _Douyu.play);
       expect(douyu.requests.single.form["rate"], "-1");
       expect(douyu.requests.single.form["iar"], "1");
@@ -436,7 +436,7 @@ void main() {
 
     test("清晰度列表也带登录取", () async {
       var list = await site.getPlayQualites(detail: _room());
-      expect(list.map((e) => e.quality), ["原画2K60", "蓝光4M", "超清", "高清"]);
+      expect(list.map((e) => e.quality), ["原画2K60", "蓝光4M", "超清", "高清", "仅音频"]);
       expect(douyu.plays.single.url, _Douyu.playV1);
       expect(douyu.plays.single.form["rate"], "-1");
       expect(douyu.plays.single.form["iar"], "0");
@@ -705,7 +705,7 @@ void main() {
             return null;
           };
         var list = await site.getPlayQualites(detail: _room());
-        expect(list, hasLength(4));
+        expect(list, hasLength(5));
         var result = await play(0, cdns: ["ws-h5", "hw-h5"]);
         expect(renewed, 0);
         expect(douyu.keys, isEmpty);
@@ -777,9 +777,22 @@ void main() {
         "不是对象",
       ]);
       var list = await site.getPlayQualites(detail: _room());
-      expect(list.map((e) => e.quality), ["原画4K（钻粉）", "蓝光4M", "超清", "高清"]);
-      expect(list.map((e) => e.sort), [4, 3, 2, 1]);
-      expect(list.map((e) => (e.data as DouyuPlayData).rate), [0, 4, 3, 2]);
+      expect(list.map((e) => e.quality), [
+        "原画4K（钻粉）",
+        "蓝光4M",
+        "超清",
+        "高清",
+        "仅音频",
+      ]);
+      expect(list.map((e) => e.sort), [4, 3, 2, 1, 0]);
+      // 仅音频取最低一档的地址
+      expect(list.map((e) => (e.data as DouyuPlayData).rate), [0, 4, 3, 2, 2]);
+      expect(list.last.audioOnly, isTrue);
+      expect((list.last.data as DouyuPlayData).toJson(), {
+        "rate": 2,
+        "cdns": ["ws-h5", "hw-h5", "scdn-h5"],
+        "audioOnly": true,
+      });
       expect((list.first.data as DouyuPlayData).cdns, [
         "ws-h5",
         "hw-h5",
@@ -790,6 +803,52 @@ void main() {
         "rate": 4,
         "cdns": ["ws-h5", "hw-h5", "scdn-h5"],
       });
+    });
+
+    test("仅音频：每条线路的地址加 only-audio=1，给的是哪一档画面都不说明", () async {
+      var result = await site.getPlayUrls(
+        detail: _room(),
+        quality: LivePlayQuality(
+          quality: "仅音频",
+          data: DouyuPlayData(0, ["ws-h5", "hw-h5"], const [], true),
+          audioOnly: true,
+        ),
+      );
+      expect(result.urls, [
+        for (var i = 0; i < 2; i++)
+          "https://ws.example/live/1r_4000.flv?wsAuth=x&token=y&only-audio=1",
+      ]);
+      expect(result.servedQuality, isNull);
+      expect(result.servedNote, isNull);
+      expect(douyu.requests.map((e) => e.form["rate"]), ["0", "0"]);
+      // 不开系统画中画
+      expect(
+        await site.getAvPlayerUrls(
+          detail: _room(),
+          quality: LivePlayQuality(
+            quality: "仅音频",
+            data: DouyuPlayData(2, const []),
+            audioOnly: true,
+          ),
+        ),
+        isNull,
+      );
+    });
+
+    test("douyuAudioOnlyUrl：没有查询串时用 ?，已经有了不重复加", () {
+      expect(
+        douyuAudioOnlyUrl("https://h/a.flv"),
+        "https://h/a.flv?only-audio=1",
+      );
+      expect(
+        douyuAudioOnlyUrl("https://h/a.flv?x=1"),
+        "https://h/a.flv?x=1&only-audio=1",
+      );
+      expect(
+        douyuAudioOnlyUrl("https://h/a.flv?only-audio=1"),
+        "https://h/a.flv?only-audio=1",
+      );
+      expect(douyuAudioOnlyUrl(""), "");
     });
 
     test("斗鱼回了错误：把它给的原因抛出来；没有原因时带上错误码", () async {

@@ -19,6 +19,7 @@ import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/sync/remote_sync/webdav/webdav_client.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_app/services/sync_backup_format.dart';
 import 'package:simple_live_app/services/sync_compat.dart';
@@ -113,6 +114,8 @@ class WebDavSyncService extends GetxService
       _storage.shieldBox.watch(),
       // 永久屏蔽的人和备注
       if (ChatUsersService.maybeInstance case var users?) users.syncedChanges,
+      // 关注的备注、置顶、手动顺序和特别关注
+      if (FollowMetaService.maybe case var meta?) meta.changes,
     ]) {
       _subscriptions.add(stream.listen((_) => _touch()));
     }

@@ -19,6 +19,7 @@ import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/live_source_service.dart';
 import 'package:udp/udp.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -37,6 +38,9 @@ const kSyncFeatureChatUsers = "chat_users";
 
 /// 局域网同步：支持直播间观看时长（只在本版本之间）
 const kSyncFeatureWatchTime = "watch_time";
+
+/// 局域网同步：支持关注的备注、置顶、手动顺序和特别关注（只在本版本之间）
+const kSyncFeatureFollowMeta = "follow_meta";
 
 class SyncService extends GetxService {
   static SyncService get instance => Get.find<SyncService>();
@@ -227,6 +231,7 @@ class SyncService extends GetxService {
       serverRouter.post('/sync/blocked_word', _syncBlockedWordReuqest);
       serverRouter.post('/sync/chat_users', _syncChatUsersRequest);
       serverRouter.post('/sync/watch_time', _syncWatchTimeRequest);
+      serverRouter.post('/sync/follow_meta', _syncFollowMetaRequest);
       serverRouter.post('/sync/account/bilibili', _syncBiliAccountReuqest);
 
       _lanCrypto = LanSyncCrypto();
@@ -303,6 +308,7 @@ class SyncService extends GetxService {
         kSyncFeatureLiveSources,
         if (ChatUsersService.maybeInstance != null) kSyncFeatureChatUsers,
         if (WatchTimeService.maybeInstance != null) kSyncFeatureWatchTime,
+        if (FollowMetaService.maybe != null) kSyncFeatureFollowMeta,
         if (_lanCrypto != null) LanSyncCrypto.feature,
       ],
       if (_lanCrypto != null) LanSyncCrypto.infoKey: _lanCrypto!.publicKey,
@@ -443,6 +449,27 @@ class SyncService extends GetxService {
         'status': false,
         'message': e.toString(),
       });
+    }
+  }
+
+  /// 同步关注的备注、置顶、手动顺序和特别关注（仅本版本之间）：和本机的合并，
+  /// 每个字段以后写的为准；选了覆盖时换成对方的
+  Future<shelf.Response> _syncFollowMetaRequest(shelf.Request request) async {
+    try {
+      var service = FollowMetaService.maybe;
+      if (service == null) {
+        throw "数据格式不对".t;
+      }
+      var overlay = request.requestedUri.queryParameters['overlay'] == '1';
+      var jsonBody = json.decode(await request.readAsString());
+      if (jsonBody is! Map) {
+        throw "数据格式不对".t;
+      }
+      await service.importSync(jsonBody, replace: overlay);
+      EventBus.instance.emit(Constant.kUpdateFollow, 0);
+      return toJsonResponse({'status': true, 'message': 'success'});
+    } catch (e) {
+      return toJsonResponse({'status': false, 'message': e.toString()});
     }
   }
 

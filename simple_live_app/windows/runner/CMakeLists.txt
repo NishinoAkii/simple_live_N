@@ -16,6 +16,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "main.cpp"
   "mp4_writer.cpp"
+  "open_link.cpp"
   "process_launch.cpp"
   "screen_recorder.cpp"
   "utils.cpp"

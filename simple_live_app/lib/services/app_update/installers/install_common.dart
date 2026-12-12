@@ -264,34 +264,57 @@ class UpdateLeftovers {
     return false;
   }
 
+  /// 和别的 App 共用的文件夹（LiveContainer 的根目录）里只认本 App 的 iOS 安装包
+  static final RegExp _sharedPackage =
+      RegExp(r"^simple_live_N-.*-ios-arm64-unsigned\.ipa$", caseSensitive: false);
+
   /// 启动时调用。[version] 是现在的版本号，[build] 是这个 App 的编译编号（b53-046a4f5，
-  /// 文件名里是其中的提交编号）：比它新的、同一个版本重新编译过的安装包留着（下载了还没装的）
+  /// 文件名里是其中的提交编号）：比它新的、同一个版本重新编译过的安装包留着（下载了还没装的）。
+  /// [packageDirs] 是另外放安装包的文件夹（iOS 的 Documents/Update），规则同 [downloadDir]；
+  /// [sharedDir] 里只清理本 App 的 iOS 安装包
   static Future<void> clean({
-    required Directory updateDir,
+    Directory? updateDir,
     required Directory downloadDir,
     required String version,
     String build = "",
+    List<Directory> packageDirs = const [],
+    Directory? sharedDir,
     DateTime? now,
   }) async {
     var time = now ?? DateTime.now();
+    if (updateDir != null) {
+      await _each(updateDir, (entry) async {
+        if (entry is Directory) {
+          return !await _busy(entry, time);
+        }
+        // 1.27.1 和以前的状态、脚本直接放在这里
+        return entry is File &&
+            time.difference(await entry.lastModified()) > idle;
+      });
+    }
+    for (var dir in [downloadDir, ...packageDirs]) {
+      await _each(dir, (entry) async => _installed(entry, version, build));
+    }
+    if (sharedDir != null) {
+      await _each(
+        sharedDir,
+        (entry) async =>
+            _sharedPackage.hasMatch(p.basename(entry.path)) &&
+            _installed(entry, version, build),
+      );
+    }
+  }
+
+  /// 已经装上的版本的安装包
+  static bool _installed(FileSystemEntity entry, String version, String build) {
+    var name = p.basename(entry.path);
+    var match = _version.firstMatch(name);
+    if (entry is! File || match == null || _newer(match[1]!, version)) {
+      return false;
+    }
     var commit = build.split("-").last;
-    await _each(updateDir, (entry) async {
-      if (entry is Directory) {
-        return !await _busy(entry, time);
-      }
-      // 1.27.1 和以前的状态、脚本直接放在这里
-      return entry is File &&
-          time.difference(await entry.lastModified()) > idle;
-    });
-    await _each(downloadDir, (entry) async {
-      var name = p.basename(entry.path);
-      var match = _version.firstMatch(name);
-      if (entry is! File || match == null || _newer(match[1]!, version)) {
-        return false;
-      }
-      return _newer(version, match[1]!) ||
-          (commit.isNotEmpty && name.contains("-$commit-"));
-    });
+    return _newer(version, match[1]!) ||
+        (commit.isNotEmpty && name.contains("-$commit-"));
   }
 
   /// 更新脚本正在这个文件夹里干活：刚写过状态，还没写完成

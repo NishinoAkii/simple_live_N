@@ -11,6 +11,7 @@ import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/live_source_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_app/services/sync_backup_format.dart';
@@ -89,6 +90,8 @@ class WebDavArchive {
         {
           SyncBackupFormat.scriptsKey:
               SyncCompat.scriptFollows(follows).map((e) => e.toJson()).toList(),
+          if (FollowMetaService.maybe case var meta?)
+            SyncBackupFormat.followMetaKey: meta.exportSync(),
         },
       ),
     );
@@ -323,6 +326,14 @@ class WebDavArchive {
               ),
             )) {
           keptLocal = true;
+        }
+        // 备注、置顶、手动顺序和特别关注：和本机的合并，每个字段以后写的为准。
+        // 备份来自旧版或官方版时没有这一项，本机的留着，自动同步时再传上去
+        if (FollowMetaService.maybe case var meta?) {
+          var merged = await meta.importSync(
+            backup.extraMap(followsFile, SyncBackupFormat.followMetaKey),
+          );
+          keptLocal = keptLocal || (auto && merged.localKept);
         }
       });
     }

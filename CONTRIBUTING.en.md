@@ -8,12 +8,12 @@ Bug reports, suggestions and code are all welcome.
 
 | What | Where |
 |---|---|
-| The app fails, crashes or misbehaves | [Issue](https://github.com/NishinoAkii/simple_live_N/issues/new/choose), "Bug report" |
-| A new feature or an improvement | [Issue](https://github.com/NishinoAkii/simple_live_N/issues/new/choose), "Feature request" |
-| How-to questions and settings | [Discussions](https://github.com/NishinoAkii/simple_live_N/discussions) |
-| Live source scripts, new sources, translations | [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues) |
+| The app fails, crashes or misbehaves | [Issue](https://github.com/NishinoAkii/dart_simple_live_N/issues/new/choose), "Bug report" |
+| A new feature or an improvement | [Issue](https://github.com/NishinoAkii/dart_simple_live_N/issues/new/choose), "Feature request" |
+| How-to questions and settings | [Discussions](https://github.com/NishinoAkii/dart_simple_live_N/discussions) |
+| Live source scripts, new sources, translations | [dart_simple_live_N-sources](https://github.com/NishinoAkii/dart_simple_live_N-sources/issues) |
 
-Common problems and basic troubleshooting are in the pinned [read-first issue](https://github.com/NishinoAkii/simple_live_N/issues/2). For a bug, give the version, system, platform and room, with steps to reproduce and logs: turn on Debug mode under Me → Other settings, reproduce the problem, then use Export logs. Accounts and cookies are masked in the exported logs, but please check before uploading. Never post accounts, cookies or passwords in an issue.
+Common problems and basic troubleshooting are in the pinned [read-first issue](https://github.com/NishinoAkii/dart_simple_live_N/issues/2). For a bug, give the version, system, platform and room, with steps to reproduce and logs: turn on Debug mode under Me → Other settings, reproduce the problem, then use Export logs. Accounts and cookies are masked in the exported logs, but please check before uploading. Never post accounts, cookies or passwords in an issue.
 
 ## Contributing code
 
@@ -50,7 +50,7 @@ flutter run
 
 ## Adding a platform
 
-Write it as a live source script first: scripts update without an app release. See the [guide](https://github.com/NishinoAkii/simple_live_N-sources/blob/main/GUIDE.en.md). Open a pull request here only when the app itself needs to change.
+Write it as a live source script first: scripts update without an app release. See the [guide](https://github.com/NishinoAkii/dart_simple_live_N-sources/blob/main/GUIDE.en.md). Open a pull request here only when the app itself needs to change.
 
 ## License
 

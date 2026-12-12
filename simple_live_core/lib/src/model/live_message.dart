@@ -803,6 +803,10 @@ class LiveGiftMessage {
   /// 送礼人的用户 ID，同 [LiveMessage.userId]
   final String? userId;
 
+  /// 这次送礼的标识（虎牙：“平台:主播:送礼人:礼物”；斗鱼：“平台:送礼人:单价”），
+  /// 礼物页合计时用它认出同一次购买的 SC（[LiveSuperChatMessage.giftKey]）
+  final String? itemKey;
+
   LiveGiftMessage({
     this.comboId,
     required this.userName,
@@ -817,6 +821,7 @@ class LiveGiftMessage {
     DateTime? time,
     this.comboEnd = false,
     this.userId,
+    this.itemKey,
   }) : time = time ?? DateTime.now();
 
   /// 同一条礼物换上送礼人的用户 ID（[id] 按 [liveUserId] 整理，没有时原样返回）
@@ -839,6 +844,7 @@ class LiveGiftMessage {
       time: time,
       comboEnd: comboEnd,
       userId: value,
+      itemKey: itemKey,
     );
   }
 
@@ -896,6 +902,10 @@ class LiveSuperChatMessage {
 
   /// 发送人的用户 ID，同 [LiveMessage.userId]
   final String? userId;
+
+  /// 买这条 SC 的礼物的标识（虎牙上头条、斗鱼付费高能），同 [LiveGiftMessage.itemKey]；
+  /// 礼物里已经算过的不再计入合计。没有时为空
+  final String? giftKey;
   LiveSuperChatMessage({
     this.id,
     required this.backgroundBottomColor,
@@ -910,6 +920,7 @@ class LiveSuperChatMessage {
     this.emotes,
     this.sticker,
     this.userId,
+    this.giftKey,
   });
 
   @override

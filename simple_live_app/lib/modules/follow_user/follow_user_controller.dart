@@ -13,8 +13,14 @@ import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_app/modules/follow_user/follow_view.dart';
 import 'package:simple_live_app/services/account_follow_service.dart';
+import 'package:simple_live_app/services/account_follow/account_follow_models.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_data.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
+import 'package:simple_live_app/services/follow_tags.dart';
+import 'package:simple_live_app/services/live_notify_service.dart';
+import 'package:simple_live_app/modules/follow_user/follow_manage.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 
 /// 内置的三个分组（全部、直播中、未开播）按界面语言显示，自己建的标签原样显示。
@@ -25,6 +31,7 @@ String followTagLabel(String tag) =>
 class FollowUserController extends BasePageController<FollowUser> {
   StreamSubscription<dynamic>? onUpdatedIndexedStream;
   StreamSubscription<dynamic>? onUpdatedListStream;
+  Worker? _metaWorker;
 
   /// 0:全部 1:直播中 2:未直播
   var filterMode = FollowUserTag(id: "0", tag: "全部", userId: []).obs;
@@ -67,6 +74,10 @@ class FollowUserController extends BasePageController<FollowUser> {
         FollowService.instance.updatedListStream.listen((event) {
       filterData();
     });
+    // 备注、置顶、手动顺序和特别关注改了（包括同步来的）：重排
+    if (FollowMetaService.maybe case var meta?) {
+      _metaWorker = ever(meta.version, (_) => filterData());
+    }
     super.onInit();
   }
 
@@ -96,20 +107,35 @@ class FollowUserController extends BasePageController<FollowUser> {
     }
   }
 
-  /// 搜索和排序。默认（没在搜、直播中的在前）原样返回同一个列表，和原来一样
+  /// 搜索和排序。默认（没在搜、直播中的在前）原样返回同一个列表，和原来一样。
+  /// 打开了只看特别关注时只留特别关注；置顶的排在最前
   List<FollowUser> present(List<FollowUser> source) {
     var result = source;
+    var meta = FollowMetaService.maybe;
+    if (meta != null && view.specialOnly.value) {
+      result = result.where((e) => meta.isSpecial(e.id)).toList();
+    }
     var word = keyword.value.trim();
     if (searching.value && word.isNotEmpty) {
       nameKeys.trim();
-      result = searchFollows(result, word, nameKeys);
+      result = searchFollows(
+        result,
+        word,
+        nameKeys,
+        remarkOf: meta == null ? null : (e) => meta.remarkOf(e.id),
+      );
     }
-    return sortFollows(
+    result = sortFollows(
       result,
       view.sortMode.value,
       watchedAt: _watchedAt,
       keys: nameKeys,
+      nameOf: meta == null ? null : (e) => meta.remarkOf(e.id) ?? e.userName,
+      orderOf: meta == null ? null : (e) => meta.orderOf(e.id),
     );
+    return meta == null
+        ? result
+        : pinnedFirst(result, (e) => meta.isPinned(e.id));
   }
 
   static DateTime? _watchedAt(FollowUser item) {
@@ -170,6 +196,21 @@ class FollowUserController extends BasePageController<FollowUser> {
   }
 
   void setStyle(String style) => view.setStyle(style);
+
+  /// 只看特别关注
+  void setSpecialOnly(bool value) {
+    view.setSpecialOnly(value);
+    filterData();
+  }
+
+  /// 有特别关注的（或者正只看特别关注）：标签前面显示“特别关注”
+  bool get showSpecialChip {
+    var meta = FollowMetaService.maybe;
+    if (meta == null) return false;
+    meta.version.value;
+    return view.specialOnly.value ||
+        FollowService.instance.followList.any((e) => meta.isSpecial(e.id));
+  }
 
   void toggleGroup(String key) => view.toggleCollapsed(key);
 
@@ -268,9 +309,8 @@ class FollowUserController extends BasePageController<FollowUser> {
 
   /// 确认以后取消关注：只在本地拿掉这一个，其他主播的开播状态不重查
   Future<void> removeConfirmed(FollowUser item, {bool localOnly = false}) async {
-    // 取消关注同时删除标签内的 userId
-    if(item.tag != "全部"){
-      var tag = tagList.firstWhere((tag) => tag.tag == item.tag);
+    // 取消关注同时从它所在的每个标签里删掉
+    for (var tag in userTagList.where((t) => t.userId.contains(item.id))) {
       tag.userId.remove(item.id);
       updateTag(tag);
     }
@@ -279,9 +319,133 @@ class FollowUserController extends BasePageController<FollowUser> {
     filterData();
   }
 
+  /// 整理：选中的几个一起取消关注，和一个个取消一样（打开了“同步到账号”的平台
+  /// 同时在账号上取关，[localOnly] 时只在 App 里取消）
+  Future<void> removeMany(Iterable<FollowUser> items,
+      {bool localOnly = false}) async {
+    for (var item in items.toList()) {
+      await removeConfirmed(item, localOnly: localOnly);
+    }
+  }
+
   void updateItem(FollowUser item){
     FollowService.instance.addFollow(item);
   }
+
+  /// 这个关注所在的标签（自己建的，按标签的顺序）
+  List<FollowUserTag> tagsOf(FollowUser item) =>
+      followTagsOf(item, userTagList);
+
+  /// 设置标签（可以选几个）：[tagIds] 里的标签加上它，其他标签去掉它；
+  /// 单个标签字段存其中一个（见 [primaryFollowTag]），官方版照常可用
+  void setItemTags(FollowUser item, Set<String> tagIds) {
+    for (var tag in userTagList) {
+      var want = tagIds.contains(tag.id);
+      var has = tag.userId.contains(item.id);
+      if (want && !has) {
+        tag.userId.add(item.id);
+        updateTag(tag);
+      } else if (!want && has) {
+        tag.userId.remove(item.id);
+        updateTag(tag);
+      }
+    }
+    var memberOf = userTagList.where((t) => tagIds.contains(t.id)).toList();
+    var primary = primaryFollowTag(item.tag, memberOf);
+    if (primary != item.tag) {
+      item.tag = primary;
+      updateItem(item);
+    }
+    filterData();
+  }
+
+  // ---- 备注、置顶、特别关注、手动顺序 ----
+
+  Future<void> setRemark(FollowUser item, String text) async {
+    await FollowMetaService.maybe?.setRemark(item.id, text);
+  }
+
+  Future<void> togglePinned(FollowUser item) async {
+    var meta = FollowMetaService.maybe;
+    await meta?.setPinned(item.id, !meta.isPinned(item.id));
+  }
+
+  Future<void> toggleSpecial(FollowUser item) async {
+    var meta = FollowMetaService.maybe;
+    await meta?.setSpecial(item.id, !meta.isSpecial(item.id));
+  }
+
+  /// 手动排序页的列表：全部关注，置顶的在前，各自按手动的顺序
+  List<FollowUser> manualOrderList() {
+    var meta = FollowMetaService.maybe;
+    var list = sortFollows(
+      FollowService.instance.followList.toList(),
+      FollowViewSettings.sortManual,
+      orderOf: meta == null ? null : (e) => meta.orderOf(e.id),
+    );
+    return meta == null ? list : pinnedFirst(list, (e) => meta.isPinned(e.id));
+  }
+
+  /// 手动排序：[list]（[manualOrderList] 的顺序）里第 [from] 个挪到第 [to] 个。
+  /// 只在置顶的或者没置顶的那一块里挪，挪不过界
+  Future<void> moveManual(List<FollowUser> list, int from, int to) async {
+    var meta = FollowMetaService.maybe;
+    if (meta == null || from == to) return;
+    var pinned = list.where((e) => meta.isPinned(e.id)).length;
+    var inPinned = from < pinned;
+    var start = inPinned ? 0 : pinned;
+    var end = inPinned ? pinned : list.length;
+    to = to < start ? start : (to >= end ? end - 1 : to);
+    if (from == to) return;
+    var block = [for (var e in list.sublist(start, end)) e.id];
+    var order = manualOrderAfterMove(
+      block,
+      meta.orderOf,
+      from - start,
+      to - start,
+    );
+    if (order != null) {
+      await meta.setOrders({block[from - start]: order});
+      return;
+    }
+    // 有没排过的、或者挨得太近：按挪过以后的顺序全部重新编号
+    var ids = [for (var e in list) e.id];
+    ids.insert(to, ids.removeAt(from));
+    await meta.setOrders(renumberFollows(ids));
+  }
+
+  // ---- 迁移到其他平台 ----
+
+  /// 用 [target]（新平台的直播间）换掉 [item]：加关注的时间、开播提醒、标签、
+  /// 备注、置顶、手动顺序和特别关注都跟过去。已经关注了 [target] 时合在一起。
+  /// 不同步到账号（和导入、恢复一样）
+  Future<FollowUser> migrate(FollowUser item, FollowUser target) async {
+    var db = DBService.instance;
+    var plan = planMigration(
+      item,
+      target,
+      existing: db.followBox.get(migrationTargetId(target)),
+      tags: userTagList,
+    );
+    for (var tag in plan.tags) {
+      var index = userTagList.indexWhere((t) => t.id == tag.id);
+      if (index >= 0) {
+        userTagList[index].userId
+          ..clear()
+          ..addAll(tag.userId);
+        updateTag(userTagList[index]);
+      }
+    }
+    await FollowMetaService.maybe?.move(item.id, plan.follow.id);
+    var service = FollowService.instance;
+    await service.follow(plan.follow, origin: FollowChangeOrigin.migrate);
+    await service.unfollow(item, origin: FollowChangeOrigin.migrate);
+    LiveNotifyService.maybe?.onSubscriptionChanged(plan.follow);
+    await service.loadData(updateStatus: false);
+    updateTagList();
+    return plan.follow;
+  }
+
   // 修改item的标签
   void setItemTag(FollowUser item, FollowUserTag targetTag) {
     FollowUserTag tarTag = targetTag;
@@ -299,11 +463,14 @@ class FollowUserController extends BasePageController<FollowUser> {
   }
 
   Future<void> removeTag(FollowUserTag tag) async {
-    // 将tag下的所有follow设置为全部
-    for(var i in tag.userId){
-      var follow = DBService.instance.followBox.get(i);
-      if(follow != null){
-        follow.tag = "全部";
+    // 单个标签字段存的是这个标签的：换成它所在的下一个标签，没有时设为全部
+    var rest = userTagList.where((t) => t.id != tag.id).toList();
+    for (var follow in DBService.instance.followBox.values.toList()) {
+      if (follow.tag == tag.tag) {
+        follow.tag = primaryFollowTag(
+          "全部",
+          rest.where((t) => t.userId.contains(follow.id)).toList(),
+        );
         updateItem(follow);
       }
     }
@@ -337,10 +504,9 @@ class FollowUserController extends BasePageController<FollowUser> {
     }
     final FollowUserTag newTag = followUserTag.copyWith(tag: newTagName);
     updateTag(newTag);
-    // update item's tag when update tagName
-    for(var i in newTag.userId){
-      var follow = DBService.instance.followBox.get(i);
-      if(follow != null){
+    // 单个标签字段存的是这个标签的跟着改名（存的是别的标签的不动）
+    for (var follow in DBService.instance.followBox.values.toList()) {
+      if (follow.tag == followUserTag.tag) {
         follow.tag = newTagName;
         updateItem(follow);
       }
@@ -360,6 +526,7 @@ class FollowUserController extends BasePageController<FollowUser> {
 
   @override
   void onClose() {
+    _metaWorker?.dispose();
     onUpdatedIndexedStream?.cancel();
     scrollController.removeListener(_onScroll);
     super.onClose();

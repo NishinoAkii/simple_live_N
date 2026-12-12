@@ -41,6 +41,7 @@ import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
 import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/live_notify_service.dart';
 import 'package:simple_live_app/services/kick_account_service.dart';
@@ -49,6 +50,7 @@ import 'package:simple_live_app/services/device_secrets.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_app/services/native_http.dart';
 import 'package:simple_live_app/services/obs_bridge/obs_bridge_service.dart';
+import 'package:simple_live_app/services/open_link_service.dart';
 import 'package:simple_live_app/services/shared_profile.dart';
 import 'package:simple_live_app/services/twitch_account_service.dart';
 import 'package:simple_live_app/services/sync_service.dart';
@@ -77,6 +79,8 @@ void main(List<String> args) async {
   // 多开的副窗口：带着主窗口给的启动参数，读一份数据快照，不碰主窗口的数据文件
   await MultiWindow.init(args);
   if (!MultiWindow.isSecondary) {
+    // Windows：带着链接启动、主窗口已经开着时，把链接交给它，这个进程退出
+    await OpenLinkService.forwardToRunningMain(args);
     await moveOutOfSharedProfile();
     await migrateData();
     await waitForPreviousInstance();
@@ -99,7 +103,11 @@ void main(List<String> args) async {
     systemNavigationBarColor: Colors.transparent,
   );
   SystemChrome.setSystemUIOverlayStyle(systemUiOverlayStyle);
+  // 从外部打开直播间：主页出来以后打开收到的链接（副窗口里不处理）
+  await OpenLinkService.instance.start(args);
   runApp(const MyApp());
+  WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(OpenLinkService.instance.markReady()));
   MultiWindow.startSecondary();
   // 主窗口：上次开着多开窗口时，问要不要都打开（按设置）
   scheduleStartupRestore();
@@ -260,6 +268,8 @@ Future initServices() async {
   await Get.put(DBService()).init();
   // 直播间观看时长（只算本 App 里的）
   await Get.put(WatchTimeService()).init();
+  // 关注的备注、置顶、手动顺序和特别关注
+  await Get.put(FollowMetaService()).init();
   // 屏蔽的人和备注
   await Get.put(ChatUsersService()).init();
   //初始化设置控制器

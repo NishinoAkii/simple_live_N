@@ -1,0 +1,233 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitType;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:get/get.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+import 'package:simple_live_app/app/exit_guard.dart';
+import 'package:simple_live_app/app/link_forward.dart';
+import 'package:simple_live_app/app/log.dart';
+import 'package:simple_live_app/app/multi_window/multi_window.dart';
+import 'package:simple_live_app/app/open_link.dart';
+import 'package:simple_live_app/app/sites.dart';
+import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/i18n/i18n.dart';
+import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
+import 'package:simple_live_app/modules/mine/parse/parse_controller.dart';
+import 'package:simple_live_app/routes/app_navigation.dart';
+import 'package:simple_live_app/routes/route_path.dart';
+import 'package:simple_live_app/services/app_update/installers/windows_native.dart';
+import 'package:window_manager/window_manager.dart';
+
+/// 从外部打开直播间：本 App 的链接（[OpenLink.scheme]）、分享来的文字、拖进窗口的链接。
+///
+/// - 安卓、iOS、macOS：原生收到的经通道 [channel] 交来（open）；Dart 就绪前收到的
+///   由原生存着，[markReady] 时一并取走（ready）。
+/// - Windows：启动参数里的链接；拖进主窗口的文字（runner 的 open_link.cpp，同一通道的 open）；
+///   新启动的进程转交来的链接（[LinkForwardServer]）。
+///
+/// 主页出来前收到的先排着（[OpenLinkQueue]）。多开的副窗口不处理链接
+class OpenLinkService {
+  OpenLinkService._();
+
+  static final instance = OpenLinkService._();
+
+  static const channel = MethodChannel("simple_live/open_link");
+
+  late final OpenLinkQueue queue = OpenLinkQueue(open);
+
+  /// 链接解析，测试里换成假的（不联网）
+  @visibleForTesting
+  ParseController Function() parser = ParseController.new;
+
+  /// 进直播间，测试里换成假的
+  @visibleForTesting
+  late void Function(Site site, String roomId) enter = _enterRoom;
+
+  /// 正在看直播、设置里关了“外部链接直接切换直播间”时，问要不要换过去（测试里换成假的）
+  @visibleForTesting
+  Future<bool> Function() askSwitch = _askSwitch;
+
+  /// 提示，测试里换成假的
+  @visibleForTesting
+  void Function(String message) toast = SmartDialog.showToast;
+
+  LinkForwardServer? _server;
+  bool _started = false;
+
+  /// 启动参数里的链接（Windows 上点了链接、把链接交给 exe 时）；没有链接时为 null
+  static String? launchText(List<String> args) {
+    var text =
+        args.where((e) => e.isNotEmpty && !e.startsWith("-")).join(" ").trim();
+    if (text.isEmpty || OpenLink.findLink(text) == null) {
+      return null;
+    }
+    return text.length > OpenLink.maxText
+        ? text.substring(0, OpenLink.maxText)
+        : text;
+  }
+
+  /// Windows：带着链接启动、主窗口已经开着时，把链接交给它，这个进程退出。
+  /// 要在打开数据前调用；主窗口不在时照常启动，启动后打开链接
+  static Future<void> forwardToRunningMain(List<String> args) async {
+    if (!Platform.isWindows || MultiWindow.isSecondary) {
+      return;
+    }
+    var text = launchText(args);
+    if (text == null) {
+      return;
+    }
+    var dir = (await getApplicationSupportDirectory()).path;
+    var sent = await LinkForwardClient.forward(
+      dir,
+      text,
+      // 这个进程由点链接的程序启动，可以让出前台：主窗口收到后能到最前面
+      beforeSend: WindowsNative.allowForeground,
+    );
+    if (!sent) {
+      return;
+    }
+    await ServicesBinding.instance.exitApplication(AppExitType.required);
+    await Future.delayed(const Duration(seconds: 3));
+    exit(0);
+  }
+
+  /// runApp 前调用：接原生交来的链接；Windows 上记下启动参数里的链接，开转交服务
+  Future<void> start(List<String> args) async {
+    if (_started || MultiWindow.isSecondary) {
+      return;
+    }
+    _started = true;
+    channel.setMethodCallHandler(_onCall);
+    if (!Platform.isWindows) {
+      return;
+    }
+    var text = launchText(args);
+    if (text != null) {
+      queue.add(text);
+    }
+    try {
+      var server = LinkForwardServer(_onForwarded);
+      await server.start((await getApplicationSupportDirectory()).path);
+      _server = server;
+      // 关窗口后进程还要留一会儿（上传存档、关副窗口）：先停止收链接
+      ExitGuard.addTask(_closeServer);
+    } catch (e, stackTrace) {
+      Log.e("打开链接：转交服务启动失败：$e", stackTrace);
+    }
+  }
+
+  /// 主页第一帧出来以后调用：处理排着的链接，取原生在启动时收到的
+  Future<void> markReady() async {
+    if (!_started) {
+      return;
+    }
+    queue.markReady();
+    if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+      return;
+    }
+    try {
+      var list = await channel.invokeListMethod<String>("ready");
+      list?.forEach(queue.add);
+    } on MissingPluginException {
+      // 原生没有这个通道
+    } catch (e) {
+      Log.logPrint(e);
+    }
+  }
+
+  Future<Object?> _onCall(MethodCall call) async {
+    var text = call.arguments;
+    if (call.method != "open" || text is! String) {
+      throw MissingPluginException();
+    }
+    queue.add(text);
+    return true;
+  }
+
+  /// 新启动的进程交来的：主窗口到最前面（最小化的还原）
+  void _onForwarded(String text) {
+    unawaited(windowManager
+        .show()
+        .then((_) => windowManager.focus())
+        .catchError((Object e) => Log.logPrint(e)));
+    queue.add(text);
+  }
+
+  Future<void> _closeServer() async {
+    var server = _server;
+    _server = null;
+    await server?.close();
+  }
+
+  /// 打开一段文字里的直播间，认不出时提示
+  Future<void> open(String text) async {
+    var target = OpenLink.resolve(text);
+    if (target == null) {
+      toast("认不出这个链接".t);
+      return;
+    }
+    var siteId = target.siteId;
+    if (siteId != null) {
+      var site = Sites.allSites[siteId];
+      if (site == null) {
+        toast("找不到平台：{siteId}".tf({"siteId": siteId}));
+        return;
+      }
+      enter(site, target.roomId!);
+      return;
+    }
+    List result;
+    try {
+      result = await parser().parse(target.link!);
+    } on ParseLinkError catch (e) {
+      toast(e.message);
+      return;
+    } catch (e) {
+      Log.logPrint(e);
+      result = const [];
+    }
+    if (result.length < 2 ||
+        result[0] is! String ||
+        (result[0] as String).isEmpty ||
+        result[1] is! Site) {
+      toast("认不出这个链接".t);
+      return;
+    }
+    enter(result[1] as Site, result[0] as String);
+  }
+
+  /// 已经在直播间里时换过去，不再开一个。设置里关了“外部链接直接切换直播间”时先问
+  Future<void> _enterRoom(Site site, String roomId) async {
+    Log.i("打开链接：${site.id} $roomId");
+    if (Get.currentRoute == RoutePath.kLiveRoomDetail &&
+        Get.isRegistered<LiveRoomController>()) {
+      var direct = AppSettingsController.instance.openLinkSwitchRoom.value;
+      if (!await switchesRoom(direct: direct, ask: askSwitch)) {
+        Log.i("打开链接：没有切换");
+        return;
+      }
+      Get.find<LiveRoomController>().resetRoom(site, roomId);
+    } else {
+      AppNavigator.toLiveRoomDetail(site: site, roomId: roomId);
+    }
+  }
+
+  /// 正在看直播时换不换：开着“直接切换”时换，关着时按 [ask] 的回答
+  static Future<bool> switchesRoom({
+    required bool direct,
+    required Future<bool> Function() ask,
+  }) async =>
+      direct || await ask();
+
+  static Future<bool> _askSwitch() => Utils.showAlertDialog(
+        "正在看直播，要换到链接里的直播间吗？".t,
+        title: "打开链接".t,
+        confirm: "切换".t,
+        cancel: "取消".t,
+      );
+}

@@ -17,6 +17,7 @@ import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/modules/settings/update/update_dialogs.dart';
 import 'package:simple_live_app/services/app_update/installers/install_common.dart';
 import 'package:simple_live_app/services/app_update/installers/installers.dart';
+import 'package:simple_live_app/services/app_update/installers/ios_installer.dart';
 import 'package:simple_live_app/services/app_update/release_api.dart';
 import 'package:simple_live_app/services/app_update/release_models.dart';
 import 'package:simple_live_app/services/app_update/translation_sources.dart';
@@ -161,6 +162,13 @@ class AppUpdateService extends GetxService {
   void scheduleStartupCheck() {
     if (Platform.isWindows && kReleaseMode && !MultiWindow.isSecondary) {
       unawaited(_cleanLeftovers());
+    }
+    // iOS：清理已装上的版本的安装包，并把安装来源记进日志
+    if (Platform.isIOS) {
+      unawaited(IosInstaller.cleanLeftovers(
+        version: Utils.packageInfo.version,
+        build: Utils.forkBuild,
+      ));
     }
     var block = startupBlocker();
     var translationBlock = translationBlocker();
@@ -418,13 +426,6 @@ class AppUpdateService extends GetxService {
     for (var reason in result.skipped) {
       Log.w("没用上的下载源：$reason");
     }
-    String? tempUrl;
-    try {
-      tempUrl = await downloader.tempUrlFor(asset);
-    } catch (e) {
-      // 只有 iOS 交给别的工具时用得到，换不到也照常装
-      Log.w("换临时下载链接失败：$e");
-    }
     try {
       if (target is UpdateInstallConfirm &&
           !await (target as UpdateInstallConfirm).confirmInstall(
@@ -436,7 +437,8 @@ class AppUpdateService extends GetxService {
         result.path,
         asset,
         version: release.version,
-        tempUrl: tempUrl,
+        // 只有 iOS 交给别的工具时用得到：打开工具前一刻再取，4 分钟内取过的直接用
+        tempUrl: () => downloader.tempUrlFor(asset),
       );
     } on UpdateInstallCancelled catch (e) {
       SmartDialog.showToast(e.message);

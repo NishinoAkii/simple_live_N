@@ -5,7 +5,7 @@
 WebSocket、超时、隔离和每个源独立的 Cookie。App 自带的平台（B站、斗鱼……）改了接口时，
 也可以发一个替换它部分功能的“修正”脚本（`overrides`，§9）。
 
-写源的说明、示例和模板见直播源订阅仓库 [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources) 的 `GUIDE.md`、`sample.js` 和 `_template.live.js`，检查工具见 §6。
+写源的说明、示例和模板见直播源订阅仓库 [dart_simple_live_N-sources](https://github.com/NishinoAkii/dart_simple_live_N-sources) 的 `GUIDE.md`、`sample.js` 和 `_template.live.js`，检查工具见 §6。
 
 ## 1. 文件格式
 
@@ -252,7 +252,7 @@ await manager.applyPlan(plan, confirmed: true);
 
 ## 6. 作者工具
 
-- 模板和示例：直播源订阅仓库（[simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources)）里的 `_template.live.js`（演示所有字段和功能：WebSocket 弹幕、轮询弹幕、protobuf、AES、gzip）和 `sample.js`（带注释的示例）。
+- 模板和示例：直播源订阅仓库（[dart_simple_live_N-sources](https://github.com/NishinoAkii/dart_simple_live_N-sources)）里的 `_template.live.js`（演示所有字段和功能：WebSocket 弹幕、轮询弹幕、protobuf、AES、gzip）和 `sample.js`（带注释的示例）。
 - 说明：同一个仓库的 `GUIDE.md`（编写步骤、查找平台数据、测试、发布、常见问题）。
 - 检查工具（在 `simple_live_core` 目录）：
   `dart run bin/live_source_check.dart <file.live.js> [--room <id>] [--search <关键词>] [--suggest <关键词>] [--resolve <输入>] [--danmaku <秒>] [--play] [--data <目录>]`，

@@ -80,7 +80,7 @@ class AndroidInstaller implements UpdateInstaller {
     String filePath,
     ReleaseAsset asset, {
     required String version,
-    String? tempUrl,
+    Future<String?> Function()? tempUrl,
   }) async {
     var apk = await _stage(filePath);
     var allowed = await channel.invokeMethod<bool>("canInstall") ?? false;

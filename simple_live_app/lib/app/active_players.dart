@@ -19,6 +19,9 @@ class ActivePlayers {
     }
   }
 
+  /// 开着的播放器（改音量上限时一起改）
+  static List<Player> get all => List.of(_players);
+
   /// 有直播间正在播放
   static bool get isPlaying => _players.isNotEmpty;
 

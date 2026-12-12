@@ -21,6 +21,9 @@ class SyncBackupFormat {
   /// 观看记录文件里的直播间观看时长（见 WatchTimeData）
   static const String watchTimeKey = "watchTime";
 
+  /// 关注文件里的备注、置顶、手动顺序和特别关注（见 FollowMetaData）
+  static const String followMetaKey = "followMeta";
+
   /// 设置文件里的直播源：订阅地址与已安装的源（地址、版本），
   /// 有这一项说明备份来自支持直播源的版本，直播源平台的数据在 [scriptsKey] 里
   static const String liveSourcesKey = "liveSourceSync";

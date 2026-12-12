@@ -7,9 +7,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        请先更新到[最新版本](https://github.com/NishinoAkii/simple_live_N/releases)，并看一下[常见问题](https://github.com/NishinoAkii/simple_live_N/issues/2)。直播源（`.live.js`）的问题请到 [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues) 提交。
+        请先更新到[最新版本](https://github.com/NishinoAkii/dart_simple_live_N/releases)，并看一下[常见问题](https://github.com/NishinoAkii/dart_simple_live_N/issues/2)。直播源（`.live.js`）的问题请到 [dart_simple_live_N-sources](https://github.com/NishinoAkii/dart_simple_live_N-sources/issues) 提交。
 
-        Please update to the [latest release](https://github.com/NishinoAkii/simple_live_N/releases) and check the [common problems](https://github.com/NishinoAkii/simple_live_N/issues/2) first. Live source (`.live.js`) problems go to [simple_live_N-sources](https://github.com/NishinoAkii/simple_live_N-sources/issues).
+        Please update to the [latest release](https://github.com/NishinoAkii/dart_simple_live_N/releases) and check the [common problems](https://github.com/NishinoAkii/dart_simple_live_N/issues/2) first. Live source (`.live.js`) problems go to [dart_simple_live_N-sources](https://github.com/NishinoAkii/dart_simple_live_N-sources/issues).
 
   - type: input
     id: version

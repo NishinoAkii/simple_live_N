@@ -55,10 +55,10 @@ class UpdateConfig {
   /// 网页上的 Release 列表
   String get releasesPage => "https://github.com/$owner/$repo/releases";
 
-  /// simple_live_N 的公开 Release，不用登录
+  /// dart_simple_live_N 的公开 Release，不用登录
   static const UpdateConfig current = UpdateConfig(
     owner: "NishinoAkii",
-    repo: "simple_live_N",
+    repo: "dart_simple_live_N",
     tagPrefix: "v",
     needsLogin: false,
     // 2026-11-19 实测：这四个都能下载 GitHub 上公开的安装包。
@@ -69,10 +69,10 @@ class UpdateConfig {
       UpdateMirror("ghfast", "ghfast.top", "https://ghfast.top/"),
       UpdateMirror("ghproxy-net", "ghproxy.net", "https://ghproxy.net/"),
     ],
-    // 翻译清单（simple_live_N-sources）
+    // 翻译清单（dart_simple_live_N-sources）
     translationSource:
         "https://gist.githubusercontent.com/NishinoAkii/7ef617aacd2b81be3a337db6ae33cdaa/raw/translations.json",
-    // 直播源订阅（simple_live_N-sources）
+    // 直播源订阅（dart_simple_live_N-sources）
     liveSourceSubscription:
         "https://gist.githubusercontent.com/NishinoAkii/7ef617aacd2b81be3a337db6ae33cdaa/raw/index.json",
   );

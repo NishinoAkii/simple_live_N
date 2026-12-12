@@ -80,10 +80,13 @@ class IosInstallTargetTile extends StatelessWidget {
   static bool debugShow = false;
 
   static String subtitleFor(IosInstallTarget target) => switch (target) {
-        IosInstallTarget.auto =>
-          "依次尝试 TrollStore、AltStore、SideStore，都没有时分享安装包".t,
+        IosInstallTarget.auto => "按本 App 的安装方式交给对应工具，找不到时把安装包存到“文件”".t,
+        IosInstallTarget.liveContainer =>
+          "存到 LiveContainer 文件夹，回到 LiveContainer 安装".t,
+        IosInstallTarget.files => "存到“文件”App，自行选择工具安装".t,
         IosInstallTarget.share => "下载后通过“分享”交给其他应用安装".t,
-        _ => "无法打开 {name} 时分享安装包".tf({"name": IosInstaller.targetName(target)}),
+        _ => "无法打开 {name} 时把安装包存到“文件”"
+            .tf({"name": IosInstaller.targetName(target)}),
       };
 
   @override

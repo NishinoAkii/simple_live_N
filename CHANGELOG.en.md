@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.28.0 (12803)
+
+### New
+
+- Douyu high-energy danmaku and Huya headlines appear on the SC tab.
+- Douyu and Douyin have a new "Audio only" quality. While listening, the app switches to it to save data and switches back when the video returns; this can be turned off in Room settings.
+- Volume boost up to 300%, chosen in Room settings. On phones, keep swiping up after the system volume reaches its maximum to make the sound louder.
+- Rooms can be opened from outside links and shares. Room settings decide whether a link switches rooms right away while you are watching or asks first.
+- Follow management: aliases, pinning and starred follows, several tags per follow and manual sorting, plus "Clean up follows" (follows not watched for a long time) and "Move to another platform".
+
+### Improved
+
+- Better in-app updates on iOS.
+
+### Fixed
+
+- Douyin short links are recognized without the trailing "/".
+- Editing or deleting a tag after reordering tags no longer leaves duplicate tags.
+
+### Other
+
+- The repository has been renamed to dart_simple_live_N and the live source repository to dart_simple_live_N-sources. The old addresses redirect to the new ones.
+
 ## 1.27.12 (12720)
 
 ### New
@@ -38,7 +61,7 @@
 ### New
 
 - "Use logged-in account for playback" switch under Quality in Room settings, on by default. When it is off, qualities and stream URLs are requested as a guest.
-- Douyu: quality and stream requests include the login information, so that the qualities available to logged-in users can be obtained ([#3](https://github.com/NishinoAkii/simple_live_N/issues/3))
+- Douyu: quality and stream requests include the login information, so that the qualities available to logged-in users can be obtained ([#3](https://github.com/NishinoAkii/dart_simple_live_N/issues/3))
 - Huya login, to obtain the qualities available to logged-in users.
 - When a platform provides a different quality from the one selected, the quality button shows the quality actually playing and a quality notice appears in the chat.
 - YouTube live supports 1440p and 4K (VP9). On computers they are selected automatically when "Default quality" is "Highest"; on phones, tablets and TV they must be selected manually. iOS system Picture in Picture does not support VP9, so it plays the highest H.264 quality instead.
@@ -68,7 +91,7 @@
 
 ### Fixed
 
-- Fixed the Douyu QR login failing with a login renewal error ([#3](https://github.com/NishinoAkii/simple_live_N/issues/3))
+- Fixed the Douyu QR login failing with a login renewal error ([#3](https://github.com/NishinoAkii/dart_simple_live_N/issues/3))
 - A low player volume set on a computer was synced to phones, leaving streams silent there, and the volume keys could not bring the sound back. On phones the player volume now follows the system volume, and the player volume is no longer synced between devices.
 
 ## 1.27.6 (12706)

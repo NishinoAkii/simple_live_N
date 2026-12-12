@@ -12,7 +12,7 @@ class FollowViewSettings {
   /// 分组方式：[groupSite]、[groupTag]、[groupStatus]
   static const String kGroupMode = "FollowGroupMode";
 
-  /// 排序：[sortLive]、[sortWatched]、[sortStarted]、[sortAdded]、[sortName]
+  /// 排序：[sortLive]、[sortWatched]、[sortStarted]、[sortAdded]、[sortName]、[sortManual]
   static const String kSortMode = "FollowSortMode";
 
   /// 样式：[styleList]、[styleCompact]、[styleCard]
@@ -21,12 +21,16 @@ class FollowViewSettings {
   /// 折叠了的组（组的键，见 FollowGroup.key）
   static const String kCollapsed = "FollowGroupCollapsed";
 
+  /// 只看特别关注（默认关）
+  static const String kSpecialOnly = "FollowSpecialOnly";
+
   static const List<String> storageKeys = [
     kGrouped,
     kGroupMode,
     kSortMode,
     kStyle,
     kCollapsed,
+    kSpecialOnly,
   ];
 
   static const String groupSite = "site";
@@ -39,12 +43,16 @@ class FollowViewSettings {
   static const String sortStarted = "started";
   static const String sortAdded = "added";
   static const String sortName = "name";
+
+  /// 手动：按拖动排好的顺序
+  static const String sortManual = "manual";
   static const List<String> sortModes = [
     sortLive,
     sortWatched,
     sortStarted,
     sortAdded,
     sortName,
+    sortManual,
   ];
 
   static const String styleList = "list";
@@ -57,6 +65,7 @@ class FollowViewSettings {
   final sortMode = sortLive.obs;
   final style = styleList.obs;
   final collapsed = <String>{}.obs;
+  final specialOnly = false.obs;
 
   static LocalStorageService? get _storage =>
       Get.isRegistered<LocalStorageService>()
@@ -77,6 +86,7 @@ class FollowViewSettings {
     style.value = _pick(s.getValue<String>(kStyle, styleList), styles);
     var list = s.getValue<List>(kCollapsed, const []);
     collapsed.assignAll(list.map((e) => e.toString()));
+    specialOnly.value = s.getValue<bool>(kSpecialOnly, false);
   }
 
   void setGrouped(bool value) {
@@ -97,6 +107,11 @@ class FollowViewSettings {
   void setStyle(String value) {
     style.value = _pick(value, styles);
     _storage?.setValue(kStyle, style.value);
+  }
+
+  void setSpecialOnly(bool value) {
+    specialOnly.value = value;
+    _storage?.setValue(kSpecialOnly, value);
   }
 
   void toggleCollapsed(String key) {

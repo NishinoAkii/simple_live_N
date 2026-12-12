@@ -231,18 +231,24 @@ class AccountFollowService extends GetxService {
     }
   }
 
-  /// 取关前确认。打开了“同步到账号”时说明会同时在账号上取关，并提供“仅在 App 里取消”。
-  /// 返回 null 表示不取关，否则返回是否仅在 App 里取消
-  static Future<bool?> confirmUnfollow(String siteId, String userName) async {
+  /// 这个平台取关时会不会同时在账号上取关（打开了“同步到账号”）
+  static bool writesBack(String siteId) {
     var platform = AccountFollowPlatforms.of(siteId);
     var service = maybe;
-    var writeBack = service != null &&
+    return service != null &&
         service._ready &&
         platform != null &&
         platform.canWriteBack &&
         service.isWriteBackOn(siteId);
+  }
+
+  /// 取关前确认。打开了“同步到账号”时说明会同时在账号上取关，并提供“仅在 App 里取消”。
+  /// 返回 null 表示不取关，否则返回是否仅在 App 里取消
+  static Future<bool?> confirmUnfollow(String siteId, String userName) async {
+    var platform = AccountFollowPlatforms.of(siteId);
+    var writeBack = writesBack(siteId);
     var who = userName.isEmpty ? "这位主播".t : userName;
-    if (!writeBack) {
+    if (!writeBack || platform == null) {
       var ok = await Get.dialog<bool>(
         AlertDialog(
           title: Text("取消关注".t),

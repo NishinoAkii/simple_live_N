@@ -10,6 +10,7 @@
 #include <set>
 
 #include "capture_channel.h"
+#include "open_link.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -23,6 +24,10 @@ class FlutterWindow : public Win32Window {
   // message was taken as a player shortcut and must be neither translated nor
   // dispatched, so the IME and Flutter never see it.
   bool PreTranslateShortcutMessage(const MSG& msg);
+
+  // Whether text and links dropped on the window are sent to Dart (main
+  // window only, see open_link.h). Set before Create.
+  void set_accept_links(bool accept) { accept_links_ = accept; }
 
  protected:
   // Win32Window:
@@ -66,6 +71,10 @@ class FlutterWindow : public Win32Window {
 
   // simple_live/capture: clipboard image/files and recording this window.
   std::unique_ptr<CaptureChannel> capture_channel_;
+
+  // Drop target on the Flutter view for links (simple_live/open_link).
+  bool accept_links_ = false;
+  std::unique_ptr<LinkDropTarget> link_drop_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

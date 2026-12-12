@@ -85,12 +85,13 @@ abstract class UpdateInstaller {
   ReleaseAsset? pickAsset(List<ReleaseAsset> assets);
 
   /// 安装下载好、校验过的文件。Windows 的压缩包会退出 App，装完问要不要打开；macOS 打开 dmg；
-  /// 安卓调起系统安装界面；iOS 交给 TrollStore 等工具（[tempUrl] 是临时下载链接，没有时为 null）
+  /// 安卓调起系统安装界面；iOS 交给 TrollStore 等工具（[tempUrl] 取临时下载链接，
+  /// 在打开安装工具前一刻调用；公开仓库返回 null）
   Future<void> install(
     String filePath,
     ReleaseAsset asset, {
     required String version,
-    String? tempUrl,
+    Future<String?> Function()? tempUrl,
   });
 }
 

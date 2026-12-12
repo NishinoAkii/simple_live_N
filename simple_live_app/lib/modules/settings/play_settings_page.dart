@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/capture/capture_settings.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
+import 'package:simple_live_app/app/volume_boost.dart';
 import 'package:simple_live_app/widgets/settings/capture_settings_view.dart';
 import 'package:simple_live_app/widgets/settings/catch_up_settings.dart';
 import 'package:simple_live_app/widgets/settings/ios_pip_settings.dart';
@@ -117,6 +118,42 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                     onChanged: (e) {
                       controller.setScaleMode(e);
                     },
+                  ),
+                ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsMenu<int>(
+                    title: "音量增强".t,
+                    subtitle: Platform.isAndroid || Platform.isIOS
+                        ? "系统音量调至最大后，继续上滑可放大声音".t
+                        : "音量条和快捷键最高可调到所选值".t,
+                    value: controller.volumeBoost.value,
+                    valueMap: {
+                      for (var e in VolumeBoost.options)
+                        e: e == 100 ? "关".t : "$e%",
+                    },
+                    onChanged: (e) {
+                      controller.setVolumeBoost(e);
+                      VolumeBoost.changed();
+                    },
+                  ),
+                ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsSwitch(
+                    title: "听直播时只取声音".t,
+                    subtitle: "有仅音频线路时自动切换以节省流量，恢复画面时切回".t,
+                    value: controller.listenAudioOnly.value,
+                    onChanged: controller.setListenAudioOnly,
+                  ),
+                ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsSwitch(
+                    title: "外部链接直接切换直播间".t,
+                    subtitle: "正在看直播时，分享或点击的直播间链接直接打开；关闭时先询问".t,
+                    value: controller.openLinkSwitchRoom.value,
+                    onChanged: controller.setOpenLinkSwitchRoom,
                   ),
                 ),
                 AppStyle.divider,

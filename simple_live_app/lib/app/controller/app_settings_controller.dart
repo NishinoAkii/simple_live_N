@@ -152,6 +152,18 @@ class AppSettingsController extends GetxController
       LocalStorageService.kPlayerVolume,
       100.0,
     );
+    volumeBoost.value = LocalStorageService.instance.getValue(
+      LocalStorageService.kPlayerVolumeBoost,
+      100,
+    );
+    listenAudioOnly.value = LocalStorageService.instance.getValue(
+      LocalStorageService.kListenAudioOnly,
+      true,
+    );
+    openLinkSwitchRoom.value = LocalStorageService.instance.getValue(
+      LocalStorageService.kOpenLinkSwitchRoom,
+      true,
+    );
     pipHideDanmu.value = LocalStorageService.instance
         .getValue(LocalStorageService.kPIPHideDanmu, true);
 
@@ -1091,6 +1103,32 @@ class AppSettingsController extends GetxController
       LocalStorageService.kPlayerVolume,
       value,
     );
+  }
+
+  /// 音量增强的上限（%），100 是关闭。改了以后要调 VolumeBoost.changed
+  var volumeBoost = 100.obs;
+  void setVolumeBoost(int value) {
+    volumeBoost.value = value;
+    LocalStorageService.instance.setValue(
+      LocalStorageService.kPlayerVolumeBoost,
+      value,
+    );
+  }
+
+  /// 听直播时换成“仅音频”一档（有这一档的平台）
+  var listenAudioOnly = true.obs;
+  void setListenAudioOnly(bool e) {
+    listenAudioOnly.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kListenAudioOnly, e);
+  }
+
+  /// 正在看直播时，外部链接（分享、点击的链接）直接切换直播间；关着时先问
+  var openLinkSwitchRoom = true.obs;
+  void setOpenLinkSwitchRoom(bool e) {
+    openLinkSwitchRoom.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kOpenLinkSwitchRoom, e);
   }
 
   var pipHideDanmu = true.obs;

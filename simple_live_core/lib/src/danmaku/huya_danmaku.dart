@@ -6,7 +6,9 @@ import 'dart:typed_data';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/web_socket_util.dart';
 import 'package:simple_live_core/src/danmaku/huya_gifts.dart';
+import 'package:simple_live_core/src/danmaku/huya_headline.dart';
 import 'package:simple_live_core/src/model/tars/huya_danmaku.dart';
+import 'package:simple_live_core/src/model/tars/huya_headline.dart';
 import 'package:simple_live_core/src/model/tars/huya_gift.dart';
 import 'package:simple_live_core/src/model/tars/huya_link_mic.dart';
 import 'package:tars_dart/tars/codec/tars_input_stream.dart';
@@ -43,7 +45,7 @@ class HuyaDanmakuArgs {
 }
 
 class HuyaDanmaku implements LiveDanmaku {
-  /// 读表情包用；为空时只有内置的默认表情
+  /// 读表情包、上头条用；为空时只有内置的默认表情
   final HuyaSite? site;
   HuyaDanmaku({this.site});
 
@@ -76,10 +78,32 @@ class HuyaDanmaku implements LiveDanmaku {
   /// 这次连接的连麦状态
   HuyaLinkMic? _linkMic;
 
+  /// 发过的上头条 id：推送和重读来的同一条只发一次
+  final HuyaHeadlineSeen _headlineSeen = HuyaHeadlineSeen();
+
+  /// 收到上头条推送后重读列表，没有 [site] 或主播 uid 时为 null
+  HuyaHeadlineRefresher? _headlines;
+
+  /// 测试用：替换上头条重读的时钟和定时器
+  DateTime Function()? debugHeadlineClock;
+  Timer Function(Duration delay, void Function() callback)? debugHeadlineTimer;
+
   /// 换直播间或重新开始时清掉上一次连接的状态
   void _resetConnection(HuyaDanmakuArgs args) {
     danmakuArgs = args;
     _presenterUid = args.presenterUid;
+    _headlineSeen.clear();
+    _headlines?.close();
+    var site = this.site;
+    var pid = args.presenterUid;
+    _headlines = site == null || pid <= 0
+        ? null
+        : HuyaHeadlineRefresher(
+            fetch: () => site.headlineBoard.fetch(pid),
+            onResult: _emitHeadlines,
+            clock: debugHeadlineClock,
+            timer: debugHeadlineTimer,
+          );
     _linkMic?.reset();
     _linkMic = HuyaLinkMic(
       onState: (state) => onMessage?.call(state.toMessage()),
@@ -200,6 +224,8 @@ class HuyaDanmaku implements LiveDanmaku {
   Future stop() async {
     onMessage = null;
     onClose = null;
+    _headlines?.close();
+    _headlines = null;
     _linkMic?.reset();
     _linkMic = null;
     webScoketUtils?.close();
@@ -216,6 +242,8 @@ class HuyaDanmaku implements LiveDanmaku {
         for (var item in push.vMsgItem) {
           if (HuyaLinkMic.uris.contains(item.lUri)) {
             _linkMic?.handle(item.lUri, item.sMsg);
+          } else if (item.lUri == kHuyaHeadlineUri) {
+            _handleHeadlinePanel(item.sMsg);
           }
         }
       } else if (type == 7) {
@@ -225,6 +253,10 @@ class HuyaDanmaku implements LiveDanmaku {
         wSPushMessage.readFrom(stream);
         if (HuyaLinkMic.uris.contains(wSPushMessage.uri)) {
           _linkMic?.handle(wSPushMessage.uri, wSPushMessage.msg);
+          return;
+        }
+        if (wSPushMessage.uri == kHuyaHeadlineUri) {
+          _handleHeadlinePanel(wSPushMessage.msg);
           return;
         }
         // “live:”消息组推来的聊天、礼物、在线人数不要（订阅前也收不到它们）
@@ -242,6 +274,10 @@ class HuyaDanmaku implements LiveDanmaku {
           );
           var uname = messageNotice.userInfo.nickName;
           var content = messageNotice.content;
+          // 上头条时聊天里有一条带后缀的弹幕，推送漏了也能重读到
+          if (kHuyaHeadlineChatSuffix.hasMatch(content)) {
+            _headlines?.schedule();
+          }
 
           var color = messageNotice.bulletFormat.fontColor;
           var packages = HuyaRoomEmotes.of(_presenterUid);
@@ -296,6 +332,43 @@ class HuyaDanmaku implements LiveDanmaku {
       }
     } catch (e) {
       CoreLog.error(e);
+    }
+  }
+
+  /// 上头条面板的推送：里面没发过的条目发出去，再排一次重读。
+  /// 空面板（收起）不清掉已有的 SC
+  void _handleHeadlinePanel(List<int> msg) {
+    var pid = _presenterUid;
+    if (pid <= 0) {
+      return;
+    }
+    HuyaMessageBoardPanel panel;
+    try {
+      panel = _readHuyaStruct(msg, HuyaMessageBoardPanel());
+    } catch (e) {
+      CoreLog.error(e);
+      return;
+    }
+    _emitHeadlines(huyaHeadlineSuperChats(panel, pid));
+    _headlines?.schedule();
+  }
+
+  void _emitHeadlines(List<LiveSuperChatMessage> list) {
+    for (var sc in list) {
+      if (!_headlineSeen.add(sc.id ?? "")) {
+        continue;
+      }
+      onMessage?.call(
+        LiveMessage(
+          type: LiveMessageType.superChat,
+          userName: sc.userName,
+          message: sc.message,
+          color: LiveMessageColor.white,
+          face: sc.face.isEmpty ? null : sc.face,
+          data: sc,
+          userId: sc.userId,
+        ),
+      );
     }
   }
 

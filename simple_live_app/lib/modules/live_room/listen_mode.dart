@@ -7,12 +7,14 @@ import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/log.dart';
+import 'package:simple_live_app/app/play_prefs.dart';
 import 'package:simple_live_app/app/player_mute.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_playback.dart';
 import 'package:simple_live_app/services/background_playback.dart';
 import 'package:simple_live_app/services/live_notify_service.dart';
+import 'package:simple_live_core/simple_live_core.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 /// 头像下载（多半已在磁盘缓存里）后转成 192×192 的 PNG，给通知和锁屏卡片用
@@ -43,6 +45,12 @@ class ListenModeState {
 
   /// 点了通知或锁屏上的“停止”：暂停着，通知收起；在卡片上点继续时再显示
   bool stopped = false;
+
+  /// 换成“仅音频”以前的那一档（名字），恢复画面时换回去；没有时换回附近有画面的一档
+  String? videoQuality;
+
+  /// 听直播自动换成“仅音频”的地址还在取
+  bool audioSwitching = false;
 
   /// 别的应用出声、来电、拔耳机时怎么办
   final focus = AudioFocusPolicy();
@@ -177,6 +185,80 @@ extension LiveRoomListen on LiveRoomController {
     );
     await _keepVideoOff();
     await _startBackground();
+    await _useAudioOnly();
+  }
+
+  /// 听直播时只取声音（设置里开着，并且有“仅音频”一档）：换过去，记下之前那一档。
+  /// 地址取到时已经恢复画面了：再换回去
+  Future<void> _useAudioOnly() async {
+    var state = listen;
+    if (!AppSettingsController.instance.listenAudioOnly.value ||
+        state.audioSwitching ||
+        currentQuality < 0 ||
+        currentQuality >= qualites.length ||
+        qualites[currentQuality].audioOnly) {
+      return;
+    }
+    var audio = qualites.indexWhere((e) => e.audioOnly);
+    if (audio < 0) return;
+    state.videoQuality = qualites[currentQuality].quality;
+    state.audioSwitching = true;
+    try {
+      await openQuality(audio);
+    } finally {
+      state.audioSwitching = false;
+    }
+    if (!state.active.value && !isClosed) {
+      await _leaveAudioOnly();
+    }
+  }
+
+  /// 恢复画面：正在播“仅音频”时换回之前那一档
+  Future<void> _leaveAudioOnly() async {
+    var wanted = listen.videoQuality;
+    listen.videoQuality = null;
+    if (isClosed ||
+        currentQuality < 0 ||
+        currentQuality >= qualites.length ||
+        !qualites[currentQuality].audioOnly) {
+      return;
+    }
+    var index = wanted == null
+        ? -1
+        : qualites.indexWhere((e) => e.quality == wanted && !e.audioOnly);
+    if (index < 0) {
+      index = PlayPrefs.videoIndexNear(qualites, currentQuality);
+    }
+    if (index < 0 || qualites[index].audioOnly) return;
+    await openQuality(index);
+  }
+
+  /// 进直播间、刷新时选清晰度：在听直播并且只取声音时选“仅音频”，记下本来要选的一档
+  int listenQualityPick(List<LivePlayQuality> list, int index) {
+    if (!listen.active.value ||
+        !AppSettingsController.instance.listenAudioOnly.value) {
+      return index;
+    }
+    var audio = list.indexWhere((e) => e.audioOnly);
+    if (audio < 0 || audio == index) return index;
+    if (index >= 0 && index < list.length) {
+      listen.videoQuality = list[index].quality;
+    }
+    return audio;
+  }
+
+  /// 地址取到、换成了 [quality]。[previous] 是之前那一档的名字。
+  /// 换成“仅音频”（自己选的、打开上次的窗口）时没有画面：进听直播，显示主播卡片
+  void onListenQuality(LivePlayQuality quality, String previous) {
+    if (!quality.audioOnly) return;
+    var state = listen;
+    if (previous.isNotEmpty &&
+        qualites.any((e) => e.quality == previous && !e.audioOnly)) {
+      state.videoQuality = previous;
+    }
+    if (!state.active.value && !state.audioSwitching) {
+      unawaited(enterListenMode());
+    }
   }
 
   /// 恢复画面
@@ -194,6 +276,10 @@ extension LiveRoomListen on LiveRoomController {
       await player.setVideoTrack(VideoTrack.auto());
     } catch (e) {
       Log.logPrint(e);
+    }
+    // 换成“仅音频”的地址还在取时，取到以后再换回去（见 _useAudioOnly）
+    if (!state.audioSwitching) {
+      await _leaveAudioOnly();
     }
   }
 

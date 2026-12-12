@@ -31,12 +31,13 @@ void main() {
     return path.substring(path.lastIndexOf('/') + 1);
   }
 
-  /// 名称 → 地址的文件名
+  /// 有画面的几档：名称 → 地址的文件名（仅音频另外测）
   Future<Map<String, List<String>>> qualitiesOf(dynamic data) async {
     var list = await site.getPlayQualites(detail: detailOf(data));
     return {
       for (var q in list)
-        q.quality: [for (var url in q.data as List) fileOf(url)],
+        if (!q.audioOnly)
+          q.quality: [for (var url in q.data as List) fileOf(url)],
     };
   }
 
@@ -288,6 +289,65 @@ void main() {
     });
   });
 
+  group('audio only (stream_data ao)', () {
+    test('ao becomes 仅音频, last, audioOnly; no PiP address', () async {
+      var data = stream4();
+      var list = await site.getPlayQualites(detail: detailOf(data));
+      var audio = list.last;
+      expect(audio.quality, '仅音频');
+      expect(audio.audioOnly, isTrue);
+      expect(audio.sort, lessThan(list[list.length - 2].sort));
+      expect([for (var url in audio.data as List) fileOf(url)], ['$s.flv']);
+      expect(list.where((e) => e.audioOnly), hasLength(1));
+      var urls = await site.getPlayUrls(detail: detailOf(data), quality: audio);
+      expect(urls.urls.map(fileOf), ['$s.flv']);
+      expect(
+        await site.getAvPlayerUrls(detail: detailOf(data), quality: audio),
+        isNull,
+      );
+    });
+
+    test('room page: ao listed after 标清', () async {
+      var list = await site.getPlayQualites(detail: detailOf(pageStreamUrl()));
+      expect(list.map((e) => e.quality).last, '仅音频');
+    });
+
+    test('flv and hls both kept; empty or missing ao gives nothing', () {
+      expect(
+        douyinAudioOnlyUrls({
+          'ao': {
+            'main': {'flv': 'http://a/x.flv', 'hls': 'http://a/x.m3u8'},
+          },
+        }),
+        ['http://a/x.flv', 'http://a/x.m3u8'],
+      );
+      expect(
+        douyinAudioOnlyUrls({
+          'ao': {
+            'main': {'flv': '', 'hls': ''},
+          },
+        }),
+        isNull,
+      );
+      expect(douyinAudioOnlyUrls({'ao': 'oops'}), isNull);
+      expect(douyinAudioOnlyUrls({}), isNull);
+      expect(douyinAudioOnlyUrls(null), isNull);
+    });
+
+    test('without stream_data json (by name) there is no 仅音频', () async {
+      var data = stream4();
+      pullDataOf(data)['stream_data'] = '';
+      var list = await site.getPlayQualites(detail: detailOf(data));
+      expect(list.any((e) => e.audioOnly), isFalse);
+    });
+
+    test('no video tiers: no 仅音频 either', () async {
+      var data = stream4();
+      pullDataOf(data)['options'] = {'qualities': []};
+      expect(await site.getPlayQualites(detail: detailOf(data)), isEmpty);
+    });
+  });
+
   group('malformed entries', () {
     test('one bad entry is skipped, the rest stay', () async {
       var data = stream4();
@@ -303,6 +363,7 @@ void main() {
         '超清3',
         '高清2',
         '标清1',
+        '仅音频-1',
       ]);
     });
 
@@ -390,7 +451,11 @@ void main() {
         for (var q in pullDataOf(data)['options']['qualities'] as List) {
           (q as Map)['v_codec'] = '265';
         }
-        var list = await site.getPlayQualites(detail: detailOf(data));
+        // 仅音频（有 stream_data 时有这一档）另外测
+        var list = [
+          for (var q in await site.getPlayQualites(detail: detailOf(data)))
+            if (!q.audioOnly) q,
+        ];
         expect(list.map((e) => e.quality), ['蓝光', '超清', '高清', '标清']);
         for (var quality in list) {
           expect(

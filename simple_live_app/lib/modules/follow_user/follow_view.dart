@@ -4,6 +4,7 @@ import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_app/modules/search/text/search_text.dart';
+import 'package:simple_live_app/services/follow_tags.dart';
 
 /// 关注页的分组、排序和搜索。只处理列表，不碰界面和存储
 
@@ -41,17 +42,22 @@ bool followNameMatches(SearchKey query, SearchKey name) {
       (q.length >= 2 && name.initials.contains(q));
 }
 
-/// 按名字或拼音首字母搜，顺序不变
+/// 按名字或拼音首字母搜，顺序不变。给了 [remarkOf] 时备注也能搜到
 List<FollowUser> searchFollows(
   List<FollowUser> list,
   String keyword,
-  FollowNameKeys keys,
-) {
+  FollowNameKeys keys, {
+  String? Function(FollowUser item)? remarkOf,
+}) {
   var query = SearchKey(keyword);
   if (query.isEmpty) return list;
-  return list
-      .where((e) => followNameMatches(query, keys.of(e.userName)))
-      .toList();
+  bool matches(FollowUser e) {
+    if (followNameMatches(query, keys.of(e.userName))) return true;
+    var remark = remarkOf?.call(e);
+    return remark != null && followNameMatches(query, keys.of(remark));
+  }
+
+  return list.where(matches).toList();
 }
 
 /// 开播时间（秒），没有或者不是数字时为 null
@@ -67,12 +73,16 @@ int? _startedAt(FollowUser item) {
 /// - 最近看过：用观看记录的时间（[watchedAt]），没看过的放后面；
 /// - 最近开播：直播中的按开播时间，刚开播的在前；不知道开播时间的直播中排在后面，再后面是没开播的；
 /// - 最近关注：关注时间新的在前；
-/// - 按名字：拼音（复用搜索的拼音表），名字里没有字母、数字、汉字的放最后
+/// - 按名字：拼音（复用搜索的拼音表），名字里没有字母、数字、汉字的放最后。
+///   名字用 [nameOf]（有备注时是备注），没给时用原名；
+/// - 手动：按 [orderOf] 的位置，小的在前；没排过的放后面，先关注的在前
 List<FollowUser> sortFollows(
   List<FollowUser> list,
   String mode, {
   DateTime? Function(FollowUser item)? watchedAt,
   FollowNameKeys? keys,
+  String Function(FollowUser item)? nameOf,
+  double? Function(FollowUser item)? orderOf,
 }) {
   if (mode == FollowViewSettings.sortLive || list.length < 2) return list;
   var result = List<FollowUser>.of(list);
@@ -98,14 +108,29 @@ List<FollowUser> sortFollows(
       break;
     case FollowViewSettings.sortName:
       var k = keys ?? FollowNameKeys();
+      String name(FollowUser e) => nameOf?.call(e) ?? e.userName;
       compare = (a, b) {
-        var ka = k.of(a.userName);
-        var kb = k.of(b.userName);
+        var ka = k.of(name(a));
+        var kb = k.of(name(b));
         var ea = ka.pinyin.isEmpty;
         var eb = kb.pinyin.isEmpty;
         if (ea != eb) return ea ? 1 : -1;
         var r = ka.pinyin.compareTo(kb.pinyin);
         return r != 0 ? r : ka.text.compareTo(kb.text);
+      };
+      break;
+    case FollowViewSettings.sortManual:
+      var orders = {for (var e in result) e.id: orderOf?.call(e)};
+      compare = (a, b) {
+        var oa = orders[a.id];
+        var ob = orders[b.id];
+        if (oa != null && ob != null) {
+          var r = oa.compareTo(ob);
+          return r != 0 ? r : a.id.compareTo(b.id);
+        }
+        if (oa != null || ob != null) return oa != null ? -1 : 1;
+        var r = a.addTime.compareTo(b.addTime);
+        return r != 0 ? r : a.id.compareTo(b.id);
       };
       break;
     default:
@@ -114,6 +139,15 @@ List<FollowUser> sortFollows(
   // 稳定排序：比不出先后的保持原来的顺序
   mergeSort(result, compare: compare);
   return result;
+}
+
+/// 置顶的排在最前，置顶的和没置顶的各自按 [list] 的顺序。没有置顶的时原样返回同一个列表
+List<FollowUser> pinnedFirst(
+  List<FollowUser> list,
+  bool Function(FollowUser item) pinned,
+) {
+  if (!list.any(pinned)) return list;
+  return [...list.where(pinned), ...list.where((e) => !pinned(e))];
 }
 
 /// 大的在前，没有的放最后
@@ -127,7 +161,8 @@ int _desc(int? a, int? b) {
 /// 分组。空的组不列出来；组里的顺序和 [list] 一样。
 ///
 /// - 按直播源：顺序同 [siteOrder]（首页的平台排序），不在里面的（已删除的直播源）放最后；
-/// - 按标签：顺序同 [tags]，没有标签、或者标签已经删了的放在最后的“未分组”；
+/// - 按标签：顺序同 [tags]，在几个标签里就在几个组里出现（见 [followTagsOf]），
+///   没有标签、或者标签已经删了的放在最后的“未分组”；
 /// - 按状态：直播中、未开播、状态未知
 List<FollowGroup> groupFollows(
   List<FollowUser> list,
@@ -138,20 +173,21 @@ List<FollowGroup> groupFollows(
 }) {
   switch (mode) {
     case FollowViewSettings.groupTag:
-      var byName = <String, List<FollowUser>>{};
+      var byId = <String, List<FollowUser>>{};
       var none = <FollowUser>[];
-      var names = {for (var t in tags) t.tag};
       for (var e in list) {
-        if (names.contains(e.tag)) {
-          byName.putIfAbsent(e.tag, () => []).add(e);
-        } else {
+        var memberOf = followTagsOf(e, tags);
+        if (memberOf.isEmpty) {
           none.add(e);
+        }
+        for (var t in memberOf) {
+          byId.putIfAbsent(t.id, () => []).add(e);
         }
       }
       return [
         for (var t in tags)
-          if (byName.containsKey(t.tag))
-            FollowGroup("tag:${t.id}", t.tag, byName.remove(t.tag)!),
+          if (byId.containsKey(t.id))
+            FollowGroup("tag:${t.id}", t.tag, byId.remove(t.id)!),
         if (none.isNotEmpty) FollowGroup("tag:", "未分组".t, none),
       ];
     case FollowViewSettings.groupStatus:

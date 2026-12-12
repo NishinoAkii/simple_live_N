@@ -9,6 +9,7 @@ import 'package:simple_live_core/src/danmaku/douyu_aside.dart';
 import '../common/binary_writer.dart';
 import 'douyu_gifts.dart';
 import 'douyu_link_mic.dart';
+import 'douyu_super_chat.dart';
 
 class DouyuDanmaku implements LiveDanmaku {
   final DouyuSite? site;
@@ -22,6 +23,19 @@ class DouyuDanmaku implements LiveDanmaku {
 
   /// 连麦 PK 的状态（每个连接一份，start/stop 时清空）
   final DouyuLinkMic linkMic = DouyuLinkMic();
+
+  /// 出过卡的高能弹幕 ID（start/stop、换房间时清空）
+  final DouyuSuperChatIds _superChatIds = DouyuSuperChatIds();
+
+  /// 收到高能弹幕的本机时间（测试里换成固定的时间）
+  DateTime Function() clock = DateTime.now;
+
+  /// 网页版 Chrome 的浏览器标识
+  static const String _browserUserAgent =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+  /// 读高能弹幕队列时用的浏览器标识
+  static String get browserUserAgent => _browserUserAgent;
 
   @override
   Function(LiveMessage msg)? onMessage;
@@ -37,6 +51,7 @@ class DouyuDanmaku implements LiveDanmaku {
   Future start(dynamic args) async {
     roomId = args.toString();
     linkMic.reset(roomId: roomId);
+    _superChatIds.clear();
     // 房间的钻粉表情、热门梗；没读到时只有内置表情
     unawaited(DouyuRoomEmotes.load(roomId));
     // 当前网页里的内置表情、贵族和钻粉徽章（文件名带版本号，会变），12 小时读一次
@@ -89,6 +104,7 @@ class DouyuDanmaku implements LiveDanmaku {
     onClose = null;
     webScoketUtils?.close();
     linkMic.reset();
+    _superChatIds.clear();
   }
 
   /// 一帧里可能有好几个包（实测热门房间大半的帧不止一个），逐个取出正文
@@ -167,8 +183,53 @@ class DouyuDanmaku implements LiveDanmaku {
     return DouyuRoomGifts.of(roomId)?[msg["gfid"]?.toString()];
   }
 
+  /// 高能弹幕（comm_chatmsg、voice_trlt）→ SC，同一个 vrid 只出一次。
+  /// 开箱通知（btype=pandora）等不是高能的 comm_chatmsg 不出
+  void _decodeSuperChat(Map<String, String> msg) {
+    var now = clock();
+    var room = DouyuRoomEmotes.of(roomId);
+    var list = <LiveMessage>[];
+    if (msg["type"] == "comm_chatmsg") {
+      var message = parseDouyuVoiceDanmu(
+        msg,
+        roomId: roomId,
+        now: now,
+        room: room,
+      );
+      if (message != null) {
+        list.add(message);
+      }
+    } else {
+      list.addAll(
+        parseDouyuVoiceTrlt(
+          msg,
+          roomId: roomId,
+          now: now,
+          room: room,
+        ).map(douyuSuperChatMessage),
+      );
+    }
+    for (var message in list) {
+      var id = (message.data as LiveSuperChatMessage).id ?? "";
+      if (id.isNotEmpty && !_superChatIds.add(id, roomId: roomId)) {
+        continue;
+      }
+      onMessage?.call(message);
+    }
+  }
+
   void _decodePacket(String result) {
     try {
+      // 高能弹幕按一层解析：sttToJObject 会拆开正文、地址里的 //
+      if (result.contains("@=comm_chatmsg/") ||
+          result.contains("@=voice_trlt/")) {
+        var fields = douyuSttFields(result);
+        var type = fields["type"];
+        if (type == "comm_chatmsg" || type == "voice_trlt") {
+          _decodeSuperChat(fields);
+          return;
+        }
+      }
       var jsonData = sttToJObject(result);
       if (jsonData is! Map) {
         return;

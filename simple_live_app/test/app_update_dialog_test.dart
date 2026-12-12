@@ -596,7 +596,7 @@ class _FakeInstaller implements UpdateInstaller {
     String filePath,
     ReleaseAsset asset, {
     required String version,
-    String? tempUrl,
+    Future<String?> Function()? tempUrl,
   }) async {
     if (failWith != null) {
       throw failWith!;

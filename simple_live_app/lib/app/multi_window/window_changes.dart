@@ -3,12 +3,13 @@ import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/services/account_follow/account_follow_models.dart';
 import 'package:simple_live_app/services/chat_users/user_block_store.dart';
 import 'package:simple_live_app/services/chat_users/user_remark_store.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_data.dart';
 import 'package:simple_live_app/services/watch_time/watch_time_data.dart';
 
 /// 副窗口交给主窗口保存的改动。只收这里列出的几种，内容逐项检查，
 /// 不对就抛 [FormatException]（主窗口回 400）。
 ///
-/// 关注和取关、开播提醒、观看记录、屏蔽和备注、记住的清晰度、观看时长
+/// 关注和取关、开播提醒、观看记录、屏蔽和备注、记住的清晰度、观看时长、关注的备注和特别关注等
 sealed class WindowChange {
   const WindowChange();
 
@@ -29,6 +30,7 @@ sealed class WindowChange {
     QualityRemembered.opName,
     WatchTimeRecorded.opName,
     WatchTimeRemoved.opName,
+    FollowMetaChanged.opName,
   };
 
   static WindowChange decode(String op, Object? data) {
@@ -66,6 +68,10 @@ sealed class WindowChange {
           _text(data["id"], 512, allowEmpty: true),
           _int(data["at"], 1, _maxSeconds),
         ),
+      FollowMetaChanged.opName => FollowMetaChanged([
+          for (var e in _list(data["items"], FollowMetaChanged.maxItems))
+            _followMeta(e),
+        ]),
       _ => throw FormatException("op $op"),
     };
   }
@@ -190,6 +196,9 @@ sealed class WindowChange {
       ended: _bool(data["ended"]),
     );
   }
+
+  static FollowMeta _followMeta(Object? value) =>
+      FollowMeta.fromJson(_map(value)) ?? (throw const FormatException("meta"));
 
   static ChatUsersChanged _chatUsers(Map data) {
     var key = data["key"];
@@ -379,4 +388,23 @@ class WatchTimeRemoved extends WindowChange {
 
   @override
   Map<String, dynamic> get data => {"id": id, "at": at};
+}
+
+/// 关注的备注、置顶、手动顺序、特别关注改了：改过的几项（存档里的写法），主窗口按写入时间合并
+class FollowMetaChanged extends WindowChange {
+  static const opName = "followMeta.change";
+
+  /// 一次最多带这么多项
+  static const int maxItems = 1000;
+
+  final List<FollowMeta> items;
+  const FollowMetaChanged(this.items);
+
+  @override
+  String get op => opName;
+
+  @override
+  Map<String, dynamic> get data => {
+        "items": [for (var e in items) e.toJson()],
+      };
 }

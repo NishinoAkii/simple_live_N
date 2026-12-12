@@ -256,7 +256,8 @@ class ParseController extends GetxController {
       return [id, Sites.allSites[Constant.kDouyin]!];
     }
     if (url.contains("v.douyin.com")) {
-      var regExp = RegExp(r"http.?://v.douyin.com/[\d\w]+/");
+      // 末尾的斜杠可以没有（手动输入、拖进来的链接）
+      var regExp = RegExp(r"https?://v\.douyin\.com/[\w-]+/?");
       var u = regExp.firstMatch(url)?.group(0) ?? "";
       var location = await getLocation(u);
       return await parse(location);

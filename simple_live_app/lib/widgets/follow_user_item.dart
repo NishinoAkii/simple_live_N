@@ -7,10 +7,34 @@ import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/widgets/net_image.dart';
 import 'package:simple_live_app/widgets/site_logo.dart';
 import 'dart:ui' as ui;
 import 'package:simple_live_app/i18n/i18n.dart';
+
+/// 关注显示的名字：有备注时是备注
+String followShownName(FollowUser item) =>
+    FollowMetaService.maybe?.remarkOf(item.id) ?? item.userName;
+
+/// 特别关注的星标，放在名字前面
+class FollowSpecialMark extends StatelessWidget {
+  final double size;
+  const FollowSpecialMark({this.size = 16, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Icon(
+        Icons.star_rounded,
+        size: size,
+        color: Colors.amber.shade700,
+        semanticLabel: "特别关注".t,
+      ),
+    );
+  }
+}
 
 class FollowUserItem extends StatelessWidget {
   final FollowUser item;
@@ -146,6 +170,15 @@ class FollowUserItem extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) => Obx(() {
         var status = item.liveStatus.value;
+        // 有备注或者特别关注时另画（见 _buildMarkedTitle）
+        var meta = FollowMetaService.maybe;
+        meta?.version.value;
+        var remark = meta?.remarkOf(item.id);
+        var special = meta?.isSpecial(item.id) ?? false;
+        if (remark != null || special) {
+          return _buildMarkedTitle(
+              context, constraints, status, remark, special);
+        }
         var scaler = MediaQuery.textScalerOf(context);
         var nameStyle = DefaultTextStyle.of(context).style;
         double measure(String text, TextStyle style) => (TextPainter(
@@ -191,6 +224,80 @@ class FollowUserItem extends StatelessWidget {
           ],
         );
       }),
+    );
+  }
+
+  /// 原名小字的样式
+  static const TextStyle _originalNameStyle =
+      TextStyle(fontSize: 12, color: Colors.grey);
+
+  /// 有备注时名字处写备注，原名小字跟在后面；特别关注的名字前面有星标。
+  /// 放不下时和 [_buildTitle] 一样名字省略，状态留在后面
+  Widget _buildMarkedTitle(
+    BuildContext context,
+    BoxConstraints constraints,
+    int status,
+    String? remark,
+    bool special,
+  ) {
+    var scaler = MediaQuery.textScalerOf(context);
+    var nameStyle = DefaultTextStyle.of(context).style;
+    double measure(String text, TextStyle style) => (TextPainter(
+          text: TextSpan(text: text, style: style),
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout())
+            .width;
+    var name = remark ?? item.userName;
+    var original = remark == null ? null : "  ${item.userName}";
+    var statusWidth = status == 0
+        ? 0.0
+        : 12 + 8 + 4 + measure(getStatus(status), _statusStyle(status));
+    var markWidth = special ? scaler.scale(16) + 4 : 0.0;
+    var nameSpans = [
+      TextSpan(text: name),
+      if (original != null) TextSpan(text: original, style: _originalNameStyle),
+    ];
+    var fits = markWidth +
+            measure(name, nameStyle) +
+            (original == null ? 0 : measure(original, _originalNameStyle)) +
+            statusWidth <=
+        constraints.maxWidth + 0.5;
+    if (fits || !constraints.hasBoundedWidth) {
+      return Text.rich(
+        TextSpan(
+          children: [
+            if (special)
+              const WidgetSpan(
+                alignment: ui.PlaceholderAlignment.middle,
+                child: FollowSpecialMark(),
+              ),
+            ...nameSpans,
+            WidgetSpan(
+              alignment: ui.PlaceholderAlignment.middle,
+              child: _buildStatus(),
+            ),
+          ],
+        ),
+      );
+    }
+    return Row(
+      children: [
+        if (special) const FollowSpecialMark(),
+        Flexible(
+          child: Text.rich(
+            TextSpan(children: nameSpans),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          child: _buildStatus(),
+        ),
+      ],
     );
   }
 
@@ -251,7 +358,7 @@ class FollowUserItem extends StatelessWidget {
           height: 48,
           borderRadius: 24,
         ),
-        title: Text(item.userName),
+        title: Text(followShownName(item)),
         subtitle: Row(
           children: [
             const SiteLogo(null, width: 20),

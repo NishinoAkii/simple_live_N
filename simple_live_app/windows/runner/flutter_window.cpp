@@ -87,6 +87,11 @@ bool FlutterWindow::OnCreate() {
   capture_channel_ = std::make_unique<CaptureChannel>(
       flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  if (accept_links_) {
+    link_drop_ = std::make_unique<LinkDropTarget>(
+        flutter_controller_->engine()->messenger(),
+        flutter_controller_->view()->GetNativeWindow());
+  }
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     // Dart may have shown the window already, maximized when it restored a
@@ -206,6 +211,8 @@ void FlutterWindow::OnDestroy() {
   // Give the IME back before the Flutter view is torn down.
   ResumeIme();
   swallowed_scan_codes_.clear();
+  // The drop target goes while the view and the engine are still there.
+  link_drop_.reset();
   // A running recording is finished (the MP4 written out) while the engine
   // can still get the answer; bounded, so closing never hangs.
   capture_channel_.reset();

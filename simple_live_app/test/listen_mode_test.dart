@@ -27,9 +27,13 @@ class _TestSettings extends AppSettingsController {
   void onInit() {}
 }
 
-/// 三档清晰度、两条线路；记下每个接口被调了几次
+/// 三档清晰度（[withAudio] 时再加“仅音频”）、两条线路；记下每个接口被调了几次
 class _FakeSite extends LiveSite {
   final calls = <String>[];
+  bool withAudio = false;
+
+  /// 取“仅音频”的地址时等它完成
+  Completer<void>? holdAudio;
   String userName = "主播";
   String title = "标题";
   String avatar = "https://a/face.png";
@@ -55,7 +59,9 @@ class _FakeSite extends LiveSite {
     calls.add("qualities");
     return [
       for (var name in ["原画", "高清", "流畅"])
-        LivePlayQuality(quality: name, data: name)
+        LivePlayQuality(quality: name, data: name),
+      if (withAudio)
+        LivePlayQuality(quality: "仅音频", data: "仅音频", audioOnly: true),
     ];
   }
 
@@ -63,6 +69,9 @@ class _FakeSite extends LiveSite {
   Future<LivePlayUrl> getPlayUrls(
       {required LiveRoomDetail detail, required LivePlayQuality quality}) async {
     calls.add("urls:${quality.quality}");
+    if (quality.audioOnly) {
+      await holdAudio?.future;
+    }
     return LivePlayUrl(urls: [
       "https://a/${quality.quality}.flv?1",
       "https://b/${quality.quality}.flv?2",
@@ -672,6 +681,102 @@ void main() {
       await tester.pump();
       expect(room.listen.active.value, isFalse);
       room.autoExitEnable.value = false;
+    });
+  });
+
+  group("听直播时只取声音（仅音频）", () {
+    setUp(() => fake.withAudio = true);
+
+    bool playingAudio() => room.qualites[room.currentQuality].audioOnly;
+
+    test("进听直播换成仅音频，恢复画面换回原来那一档", () async {
+      await room.startPlaying();
+      await room.enterListenMode();
+      await settle();
+      expect(fake.calls, ["urls:仅音频"]);
+      expect(playingAudio(), isTrue);
+      expect(room.opened.last, startsWith("https://a/仅音频.flv"));
+      await room.exitListenMode();
+      await settle();
+      expect(fake.calls.last, "urls:高清");
+      expect(room.currentQuality, 1);
+      expect(room.listen.active.value, isFalse);
+    });
+
+    test("设置里关了：不换", () async {
+      settings.listenAudioOnly.value = false;
+      await room.startPlaying();
+      await room.enterListenMode();
+      await settle();
+      expect(fake.calls, isEmpty);
+      expect(room.currentQuality, 1);
+    });
+
+    test("没有仅音频的平台：照旧只关视频轨", () async {
+      fake.withAudio = false;
+      await room.startPlaying();
+      await room.enterListenMode();
+      await settle();
+      expect(fake.calls, isEmpty);
+      expect(room.fakePlayer.videoOff, 1);
+    });
+
+    test("自己选了仅音频：进听直播（显示主播卡片），恢复画面换回原来那一档", () async {
+      await room.startPlaying();
+      room.setQualityInfo("高清");
+      expect(await room.openQuality(3, manual: true), isTrue);
+      await settle();
+      expect(room.listen.active.value, isTrue);
+      expect(room.listen.videoQuality, "高清");
+      await room.exitListenMode();
+      await settle();
+      expect(fake.calls.last, "urls:高清");
+      expect(room.currentQuality, 1);
+    });
+
+    test("仅音频的地址还在取时恢复画面：取到以后换回去，不再进听直播", () async {
+      await room.startPlaying();
+      fake.holdAudio = Completer<void>();
+      var entering = room.enterListenMode();
+      await settle();
+      expect(fake.calls, ["urls:仅音频"]);
+      await room.exitListenMode();
+      expect(fake.calls, ["urls:仅音频"]);
+      fake.holdAudio!.complete();
+      await entering;
+      await settle();
+      expect(fake.calls.last, "urls:高清");
+      expect(room.currentQuality, 1);
+      expect(room.listen.active.value, isFalse);
+    });
+
+    test("听直播时刷新、换直播间：选仅音频，记下原来要选的那一档", () {
+      var list = [
+        for (var name in ["原画", "高清", "流畅"])
+          LivePlayQuality(quality: name, data: name),
+        LivePlayQuality(quality: "仅音频", data: "", audioOnly: true),
+      ];
+      expect(room.listenQualityPick(list, 0), 0);
+      room.listen.active.value = true;
+      expect(room.listenQualityPick(list, 0), 3);
+      expect(room.listen.videoQuality, "原画");
+      settings.listenAudioOnly.value = false;
+      expect(room.listenQualityPick(list, 1), 1);
+      room.listen.active.value = false;
+    });
+
+    test("手动选的仅音频不记成“记住上次”的清晰度", () {
+      var list = [
+        LivePlayQuality(quality: "高清", data: ""),
+        LivePlayQuality(quality: "仅音频", data: "", audioOnly: true),
+      ];
+      PlayPrefs.instance
+          .rememberManualQuality("test", list, 1, cellular: false);
+      expect(PlayPrefs.instance.remembered("test", cellular: false), isNull);
+      PlayPrefs.instance
+          .rememberManualQuality("test", list, 0, cellular: false);
+      expect(
+          PlayPrefs.instance.remembered("test", cellular: false)?.name, "高清");
     });
   });
 }

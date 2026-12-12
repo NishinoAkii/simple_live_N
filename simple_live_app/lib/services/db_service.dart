@@ -26,9 +26,16 @@ class DBService extends GetxService {
     return tagBox.containsKey(id);
   }
 
+  /// 存着这个标签的键。调整过顺序的标签存在序号下（见 [updateFollowTagOrder]），
+  /// 不一定是标签的 id
+  List<dynamic> _tagKeys(String id) => [
+        for (var key in tagBox.keys)
+          if (key == id || tagBox.get(key)?.id == id) key,
+      ];
+
   // 删除标签
   Future deleteFollowTag(String id) async {
-    await tagBox.delete(id);
+    await tagBox.deleteAll([id, ..._tagKeys(id)]);
   }
 
   FollowUserTag? getFollowTag(String tag) {
@@ -45,9 +52,12 @@ class DBService extends GetxService {
     return tagBox.values.toList();
   }
 
-  // 修改标签
+  // 修改标签：写回存着它的键，不另存一份
   Future updateFollowTag(FollowUserTag followTag) async {
-    await tagBox.put(followTag.id, followTag);
+    var keys = _tagKeys(followTag.id);
+    await tagBox.putAll({
+      for (var key in keys.isEmpty ? [followTag.id] : keys) key: followTag,
+    });
   }
 
   // 添加标签

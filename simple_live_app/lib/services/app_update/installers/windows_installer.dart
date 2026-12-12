@@ -347,7 +347,7 @@ class WindowsInstaller implements UpdateInstaller, UpdateInstallConfirm {
     String filePath,
     ReleaseAsset asset, {
     required String version,
-    String? tempUrl,
+    Future<String?> Function()? tempUrl,
   }) async {
     checkDesktopUpdateAllowed();
     if (!_isZip(asset)) {

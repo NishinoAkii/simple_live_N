@@ -24,14 +24,15 @@ class PlayerDragAdjust {
   /// 手机调系统音量；电脑调播放器音量，和滚轮、音量条一致
   static bool get usesSystemVolume => _mobile;
 
-  /// 往上滑变大，滑过 [range] 变化整个 0-1
+  /// 往上滑变大，滑过 [range] 变化 1（0-1，音量增强时到 [max]）
   static double dragValue({
     required double start,
     required double startY,
     required double y,
     required double range,
+    double max = 1.0,
   }) =>
-      (start + (startY - y) / range).clamp(0.0, 1.0).toDouble();
+      (start + (startY - y) / range).clamp(0.0, max).toDouble();
 
   /// 音量每档 5%
   static int volumePercent(double value) => (value * 20).round() * 5;

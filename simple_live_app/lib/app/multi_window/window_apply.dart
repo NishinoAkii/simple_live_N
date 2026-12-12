@@ -5,6 +5,7 @@ import 'package:simple_live_app/app/multi_window/window_server.dart';
 import 'package:simple_live_app/app/play_prefs.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/watch_time/watch_time_service.dart';
 
@@ -54,6 +55,8 @@ class AppWindowChangeSink implements WindowChangeSink {
             ?.record(room, start, end, ended: ended);
       case WatchTimeRemoved(:var id, :var at):
         await WatchTimeService.maybeInstance?.remove(id, at: at);
+      case FollowMetaChanged(:var items):
+        await FollowMetaService.maybe?.applyWindowChange(items);
     }
   }
 

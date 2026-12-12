@@ -170,6 +170,8 @@ LiveGiftMessage? parseHuyaGift(
     priceText: priceText,
     time: time,
     userId: liveUserId(packet.lSenderUid),
+    // 上头条用道具礼物买，礼物页合计时按它认出对应的 SC
+    itemKey: key,
   );
 }
 

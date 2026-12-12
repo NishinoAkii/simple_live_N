@@ -662,6 +662,18 @@ class DouyinSite implements LiveSite, LiveRankSite {
           CoreLog.error(e);
         }
       }
+      // stream_data 里还有一路只有声音的（ao，清晰度列表里没有它）：作“仅音频”，放在最后
+      var audio = qualities.isEmpty ? null : douyinAudioOnlyUrls(qualityData);
+      if (audio != null) {
+        qualities.add(
+          LivePlayQuality(
+            quality: "仅音频",
+            sort: -1,
+            data: audio,
+            audioOnly: true,
+          ),
+        );
+      }
     } catch (e, stackTrace) {
       CoreLog.error(e);
       CoreLog.error(stackTrace);
@@ -697,6 +709,10 @@ class DouyinSite implements LiveSite, LiveRankSite {
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
+    // 仅音频没有画面，不开系统画中画
+    if (quality.audioOnly) {
+      return null;
+    }
     String? served;
     var hevc = false;
     var hevcOnly = false;
@@ -1463,4 +1479,19 @@ LiveCategoryResult douyinCategoryRooms(dynamic result) {
     items.add(roomItem);
   }
   return LiveCategoryResult(hasMore: hasMore, items: items);
+}
+
+/// stream_data 里只有声音的一路（ao）的地址（FLV、HLS），没有时返回 null。
+/// 它的 sdk_params 里码率、帧率都是 0
+List<String>? douyinAudioOnlyUrls(Map? streamData) {
+  var stream = streamData?["ao"];
+  var main = stream is Map ? stream["main"] : null;
+  if (main is! Map) {
+    return null;
+  }
+  var urls = [
+    for (var key in const ["flv", "hls"])
+      if ((main[key]?.toString() ?? "").isNotEmpty) main[key].toString(),
+  ];
+  return urls.isEmpty ? null : urls;
 }

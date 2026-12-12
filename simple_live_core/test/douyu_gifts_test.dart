@@ -92,6 +92,8 @@ void main() {
       expect(g.giftName, '粉丝荧光棒');
       expect(g.paid, isFalse);
       expect(g.priceText, isNull);
+      // 免费礼物不和高能弹幕配对
+      expect(g.itemKey, isNull);
       expect(g.icon!.url, glow!.icon);
       expect(g.text, '赠送 粉丝荧光棒 ×158');
       expect(
@@ -139,6 +141,8 @@ void main() {
       expect(g.giftName, '全力守护');
       expect(g.paid, isTrue);
       expect(g.priceText, '¥0.1');
+      // 和高能弹幕配对用的标识：送礼人和单价（分）
+      expect(g.itemKey, douyuPaidKey(raw[7]['uid'], room['24478']!.price));
       expect(g.icon!.text, '全力守护');
       var five = parseDouyuGift({
         ...raw[7],

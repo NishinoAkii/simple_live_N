@@ -8,6 +8,7 @@ import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/common/room_area.dart';
 import 'package:simple_live_core/src/common/search_parser.dart';
 import 'package:crypto/crypto.dart';
+import 'package:simple_live_core/src/danmaku/huya_headline.dart';
 import 'package:simple_live_core/src/model/tars/get_cdn_token_ex_req.dart';
 import 'package:simple_live_core/src/model/tars/get_cdn_token_ex_resp.dart';
 import 'package:simple_live_core/src/model/tars/get_expression_emoticon_package_req.dart';
@@ -584,6 +585,10 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
 
     var topSid = roomInfo["topSid"];
     var subSid = roomInfo["subSid"];
+    // 表情包、上头条按主播 uid 读；lUid 和 lChannelId（topSid）一般相同
+    int presenterUid = _toInt(tLiveInfo["lUid"]) ?? topSid ?? 0;
+    _rememberPresenter(roomId, presenterUid);
+    _rememberPresenter("${tLiveInfo["lProfileRoom"] ?? ""}", presenterUid);
 
     return LiveRoomDetail(
       cover: tLiveInfo["sScreenshot"].toString(),
@@ -607,8 +612,7 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
         ayyuid: tLiveInfo["lYyid"] ?? 0,
         topSid: topSid ?? 0,
         subSid: subSid ?? 0,
-        // 表情包按主播 uid 和分类读；lUid 和 lChannelId（topSid）一般相同
-        presenterUid: _toInt(tLiveInfo["lUid"]) ?? topSid ?? 0,
+        presenterUid: presenterUid,
         gid: _toInt(tLiveInfo["iGid"]) ?? 0,
       ),
       url: "https://www.huya.com/$roomId",
@@ -873,11 +877,50 @@ class HuyaSite implements LiveSite, LiveSearchAllSite {
     }).query;
   }
 
+  /// 读上头条（当作 SC）用的接口
+  late final HuyaHeadlineBoard headlineBoard = HuyaHeadlineBoard();
+
+  /// 房间号 → 主播 uid（[getRoomDetail] 时记下）
+  final Map<String, int> _presenterUids = {};
+
+  /// 测试用：记下房间号对应的主播 uid，不读直播间信息
+  void debugSetPresenter(String roomId, int presenterUid) =>
+      _rememberPresenter(roomId, presenterUid);
+
+  void _rememberPresenter(String roomId, int presenterUid) {
+    if (roomId.isEmpty || presenterUid <= 0) {
+      return;
+    }
+    _presenterUids.remove(roomId);
+    _presenterUids[roomId] = presenterUid;
+    while (_presenterUids.length > 200) {
+      _presenterUids.remove(_presenterUids.keys.first);
+    }
+  }
+
+  /// 直播间当前的上头条，按开始时间从新到旧。读不到时返回空列表（只记日志）
   @override
-  Future<List<LiveSuperChatMessage>> getSuperChatMessage(
-      {required String roomId}) {
-    //尚不支持
-    return Future.value([]);
+  Future<List<LiveSuperChatMessage>> getSuperChatMessage({
+    required String roomId,
+  }) async {
+    try {
+      var pid = _presenterUids[roomId];
+      if (pid == null) {
+        var roomInfo = await _getRoomInfo(roomId);
+        pid =
+            _toInt(roomInfo["roomInfo"]?["tLiveInfo"]?["lUid"]) ??
+            _toInt(roomInfo["topSid"]) ??
+            0;
+        _rememberPresenter(roomId, pid);
+      }
+      if (pid <= 0) {
+        return [];
+      }
+      return await headlineBoard.fetch(pid);
+    } catch (e) {
+      CoreLog.w("虎牙：上头条读取失败（${e.runtimeType}）");
+      return [];
+    }
   }
 }
 

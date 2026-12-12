@@ -90,7 +90,8 @@ class PlayPrefs {
     int index, {
     required bool cellular,
   }) {
-    if (index < 0 || index >= qualities.length) {
+    // “仅音频”不记：下次进直播间时照常有画面
+    if (index < 0 || index >= qualities.length || qualities[index].audioOnly) {
       return;
     }
     var value = RememberedQuality(qualities[index].quality, index);

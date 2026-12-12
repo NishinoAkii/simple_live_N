@@ -12,6 +12,8 @@ import 'package:simple_live_core/src/common/play_login.dart';
 import 'package:simple_live_core/src/common/room_area.dart';
 import 'package:simple_live_core/src/common/search_parser.dart';
 import 'package:simple_live_core/src/danmaku/douyu_danmaku.dart';
+import 'package:simple_live_core/src/danmaku/douyu_emotes.dart';
+import 'package:simple_live_core/src/danmaku/douyu_super_chat.dart';
 import 'package:simple_live_core/src/interface/live_account_follow_site.dart';
 import 'package:simple_live_core/src/interface/live_danmaku.dart';
 import 'package:simple_live_core/src/interface/live_rank_site.dart';
@@ -373,6 +375,13 @@ class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
           data: DouyuPlayData(rate.rate, cdns, rates),
           sort: rates.length - index,
         ),
+      // 仅音频：最低一档的地址加 only-audio=1（2026-12-12 实测只有音频帧）
+      if (rates.isNotEmpty)
+        LivePlayQuality(
+          quality: "仅音频",
+          data: DouyuPlayData(rates.last.rate, cdns, rates, true),
+          audioOnly: true,
+        ),
     ];
   }
 
@@ -390,6 +399,13 @@ class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
       if (answer.url.isNotEmpty) {
         answers.add(answer);
       }
+    }
+    if (data.audioOnly) {
+      // 只要声音：不管给的是哪一档画面
+      CoreLog.i("斗鱼取流：仅音频（${answers.length}/${data.cdns.length} 条线路）");
+      return LivePlayUrl(
+        urls: [for (var e in answers) douyuAudioOnlyUrl(e.url)],
+      );
     }
     // 登录、开关照取完以后的算（取的中间变了的，后面几条线路已经照新的取）
     var loginOff = _hasAccount && !PlayLogin.enabled;
@@ -431,6 +447,10 @@ class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
     required LiveRoomDetail detail,
     required LivePlayQuality quality,
   }) async {
+    // 仅音频没有画面，不开系统画中画
+    if (quality.audioOnly) {
+      return null;
+    }
     var data = quality.data is DouyuPlayData
         ? quality.data as DouyuPlayData
         : null;
@@ -687,12 +707,67 @@ class DouyuSite with DouyuAccountFollows implements LiveSite, LiveRankSite {
     }
   }
 
+  /// 进直播间时还在显示的高能弹幕（网页的高能队列 queryQueue）。
+  /// 游客请求只得到“系统繁忙”，所以只在登录时读；读不到时返回空列表，不报错
   @override
   Future<List<LiveSuperChatMessage>> getSuperChatMessage({
     required String roomId,
-  }) {
-    //尚不支持
-    return Future.value([]);
+  }) async {
+    if (DouyuCookie.read(cookie, "acf_uid").isEmpty) {
+      return [];
+    }
+    try {
+      var renew = onCookieExpired;
+      if (renew != null && DouyuCookie.expired(cookie)) {
+        await renew();
+      }
+      var response = await AccountFollowHttp.send(
+        "GET",
+        Uri.https(
+          "www.douyu.com",
+          "/japi/revenuenc/web/voiceDanmu/play/queryQueue",
+          {"rid": roomId},
+        ),
+        headers: {
+          "Cookie": cookie,
+          "User-Agent": DouyuDanmaku.browserUserAgent,
+          "Referer": "https://www.douyu.com/$roomId",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+      );
+      var result = response.json;
+      if (response.statusCode != 200 ||
+          result is! Map ||
+          "${result["error"]}" != "0") {
+        var error = result is Map ? "${result["error"]} ${result["msg"]}" : "";
+        CoreLog.w("斗鱼高能弹幕队列读取失败：${response.statusCode} $error");
+        return [];
+      }
+      var data = result["data"];
+      var list = parseDouyuVoiceQueue(
+        data,
+        roomId: roomId,
+        now: DateTime.now(),
+        room: DouyuRoomEmotes.of(roomId),
+      );
+      // 字段名按第三方的记录，没有用登录账号核对过：有项没解出来时记下第一项的字段名
+      if (data is List && list.length < data.length) {
+        dynamic first = data.first;
+        if (first is String) {
+          try {
+            first = json.decode(first);
+          } catch (_) {}
+        }
+        CoreLog.w(
+          "斗鱼高能弹幕队列 ${data.length} 项，解析出 ${list.length} 条，"
+          "第一项：${first is Map ? first.keys.toList() : first.runtimeType}",
+        );
+      }
+      return list;
+    } catch (e) {
+      CoreLog.error(e);
+      return [];
+    }
   }
 
   @override
@@ -730,10 +805,30 @@ class DouyuPlayData {
 
   /// 这个直播间的各档清晰度（系统画中画按地址里的码率认出给的是哪一档时用）
   final List<DouyuRate> rates;
-  DouyuPlayData(this.rate, this.cdns, [this.rates = const []]);
+
+  /// 仅音频（地址加 only-audio=1）
+  final bool audioOnly;
+  DouyuPlayData(
+    this.rate,
+    this.cdns, [
+    this.rates = const [],
+    this.audioOnly = false,
+  ]);
 
   /// 给直播源修正脚本看的（只有码率档和线路名）
-  Map<String, dynamic> toJson() => {"rate": rate, "cdns": cdns};
+  Map<String, dynamic> toJson() => {
+    "rate": rate,
+    "cdns": cdns,
+    if (audioOnly) "audioOnly": true,
+  };
+}
+
+/// 斗鱼的 FLV 地址只取声音：加 only-audio=1
+String douyuAudioOnlyUrl(String url) {
+  if (url.isEmpty || url.contains("only-audio=")) {
+    return url;
+  }
+  return url.contains("?") ? "$url&only-audio=1" : "$url?only-audio=1";
 }
 
 /// 斗鱼的一档清晰度（取流回答的 multirates 里的一项）

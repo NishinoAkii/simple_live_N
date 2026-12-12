@@ -22,6 +22,8 @@ import 'package:simple_live_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_app/services/account_follow/account_follow_models.dart';
 import 'package:simple_live_app/services/account_follow_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
+import 'package:simple_live_app/services/follow_tags.dart';
 import 'package:simple_live_app/services/live_notify_service.dart';
 import 'package:simple_live_core/simple_live_core.dart' show LiveRoomDetail;
 import 'package:simple_live_app/models/db/sync_time.dart';
@@ -175,6 +177,8 @@ class FollowService extends GetxService {
       MultiWindow.forward(FollowRemoved(follow, origin, localOnly: localOnly));
       return;
     }
+    // 备注、置顶、手动顺序和特别关注跟着清掉，同步后别的设备也清掉
+    await FollowMetaService.maybe?.forget(follow.id);
     await AccountFollowService.maybe?.onLocalChange(
       follow,
       FollowWriteAction.unfollow,
@@ -262,25 +266,26 @@ class FollowService extends GetxService {
     required String siteId,
     required String roomId,
   }) {
-    FollowUserTag? tag;
+    List<FollowUserTag> tags;
     if (mode == "current") {
-      // 正在看的主播所在的分组；没关注或者没分组时不查
+      // 正在看的主播所在的分组（在几个分组里就查这几个）；没关注或者没分组时不查
       var current = followList.firstWhereOrNull(
           (e) => e.siteId == siteId && e.roomId == roomId);
-      tag = followTagList.firstWhereOrNull((e) => e.tag == current?.tag);
-      if (tag == null) {
+      tags = current == null ? const [] : followTagsOf(current, followTagList);
+      if (tags.isEmpty) {
         return const [];
       }
     } else if (mode.startsWith("tag:")) {
       var id = mode.substring(4);
-      tag = followTagList.firstWhereOrNull((e) => e.id == id);
+      var tag = followTagList.firstWhereOrNull((e) => e.id == id);
       if (tag == null) {
         return null;
       }
+      tags = [tag];
     } else {
       return null;
     }
-    var ids = tag.userId.toSet();
+    var ids = {for (var t in tags) ...t.userId};
     return followList.where((e) => ids.contains(e.id)).toList();
   }
 

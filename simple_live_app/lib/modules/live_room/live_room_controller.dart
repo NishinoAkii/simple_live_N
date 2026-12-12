@@ -24,6 +24,7 @@ import 'package:simple_live_app/app/exit_guard.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/app/volume_boost.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/history.dart';
@@ -111,10 +112,13 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// [_superChatHistory] 的去重键，随列表增减，不用每来一条都整个重算
   final Set<String> _superChatKeys = {};
 
-  /// 有 SC（醒目留言 / Super Chat）的平台：直播间显示 SC 页
+  /// 有 SC（醒目留言 / Super Chat，斗鱼为高能弹幕）的平台：直播间显示 SC 页
   bool get supportsSuperChat =>
       site.id == Constant.kBiliBili ||
+      site.id == Constant.kDouyu ||
       site.id == Constant.kYouTube ||
+      // 虎牙的上头条
+      site.id == Constant.kHuya ||
       (site.script?.hasSuperChat ?? false);
 
   /// 直播间显示礼物页（内置平台都会解析礼物，直播源不支持）
@@ -426,6 +430,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       }
       if (settings != null) {
         if (settings.volume case var volume?) {
+          volume = VolumeBoost.clamp(volume);
           AppSettingsController.instance.setPlayerVolume(volume);
           player.setVolume(volume);
         }
@@ -488,6 +493,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
     if (settings.volume case var volume?) {
       // 只用在这个页面：不存成平常的音量（AppSettingsController 记的），关掉时换回来
+      volume = VolumeBoost.clamp(volume);
       AppSettingsController.instance.playerVolume.value = volume;
       _volumeFromSet = true;
       player.setVolume(volume);
@@ -1404,6 +1410,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           index = found;
         }
       }
+      // 听直播时（换了直播间、刷新）只取声音
+      index = listenQualityPick(playQualites, index);
       // 先标上要的是哪一档（地址没取到时，断流重连照它来），地址取到以后显示它的名字。
       // 刷新时原来的还在播：地址取到以前，列表里正在播的还是原来那一档
       currentQuality = index;
@@ -1571,6 +1579,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     LivePlayQuality asked, {
     bool manual = false,
   }) {
+    var previous = _pickedQuality;
     playUrls.value = playUrl.urls;
     playHeaders = playUrl.headers;
     showServed(
@@ -1579,6 +1588,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       playUrl.servedNote,
       manual: manual,
     );
+    // “仅音频”没有画面：显示听直播的主播卡片
+    onListenQuality(asked, previous);
   }
 
   /// 显示正在播的是哪一档：[served] 是平台实际给的那一档的名字（给的就是 [asked] 时为
@@ -2682,8 +2693,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
                   width: 200,
                   child: Slider(
                     min: 0,
-                    max: 100,
-                    value: AppSettingsController.instance.playerVolume.value,
+                    max: VolumeBoost.max,
+                    value: VolumeBoost.clamp(
+                      AppSettingsController.instance.playerVolume.value,
+                    ),
                     onChanged: (newValue) {
                       muted.value = false;
                       player.setVolume(newValue);

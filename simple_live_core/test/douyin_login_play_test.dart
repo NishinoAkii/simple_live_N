@@ -152,8 +152,12 @@ void main() {
     }
   }
 
+  /// 有画面的几档的名字（仅音频在 douyin_quality_test 里测）
   Future<List<String>> namesOf(DouyinSite site, LiveRoomDetail detail) async =>
-      [for (var q in await site.getPlayQualites(detail: detail)) q.quality];
+      [
+        for (var q in await site.getPlayQualites(detail: detail))
+          if (!q.audioOnly) q.quality,
+      ];
 
   group('webRid', () {
     test('logged in: enter API carries the login, '
@@ -438,7 +442,8 @@ void main() {
       PlayLogin.enabled = false;
       var off = await run();
       expect(off, on);
-      expect(on, hasLength(4));
+      // 四档画面和仅音频
+      expect(on, hasLength(5));
       expect(adapter.calls, isEmpty);
     });
 

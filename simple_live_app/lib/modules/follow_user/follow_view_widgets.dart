@@ -11,6 +11,8 @@ import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/i18n/i18n.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/modules/follow_user/follow_view.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
+import 'package:simple_live_app/widgets/follow_user_item.dart';
 import 'package:simple_live_app/widgets/live_room_card.dart';
 import 'package:simple_live_app/widgets/net_image.dart';
 import 'package:simple_live_app/widgets/keep_typing.dart';
@@ -216,13 +218,7 @@ class FollowCompactRow extends StatelessWidget {
           children: [
             NetImage(item.face, width: 32, height: 32, borderRadius: 16),
             AppStyle.hGap12,
-            Expanded(
-              child: Text(
-                item.userName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
+            Expanded(child: _name()),
             AppStyle.hGap8,
             Obx(() {
               var status = item.liveStatus.value;
@@ -267,6 +263,42 @@ class FollowCompactRow extends StatelessWidget {
       child: site == null ? Opacity(opacity: 0.5, child: row) : row,
     );
   }
+
+  /// 名字：有备注时写备注，原名小字跟在后面；特别关注的前面有星标
+  Widget _name() {
+    var meta = FollowMetaService.maybe;
+    Widget plain() => Text(
+          item.userName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+    if (meta == null) return plain();
+    return Obx(() {
+      meta.version.value;
+      var remark = meta.remarkOf(item.id);
+      var special = meta.isSpecial(item.id);
+      if (remark == null && !special) return plain();
+      return Row(
+        children: [
+          if (special) const FollowSpecialMark(size: 14),
+          Flexible(
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: remark ?? item.userName),
+                if (remark != null)
+                  TextSpan(
+                    text: "  ${item.userName}",
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
+    });
+  }
 }
 
 /// 卡片样式里直播中的一个：首页那样的卡片，点开进直播间，长按是关注的操作
@@ -295,7 +327,7 @@ class FollowLiveCard extends StatelessWidget {
           roomId: item.roomId,
           title: title,
           cover: cover,
-          userName: item.userName,
+          userName: followShownName(item),
           online: item.liveOnline,
         ),
       ),

@@ -12,6 +12,7 @@
 #include "a11y_guard.h"
 #include "d3d_guard.h"
 #include "flutter_window.h"
+#include "open_link.h"
 #include "utils.h"
 
 namespace {
@@ -132,6 +133,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  // OLE on top of COM, for links dropped on the window (open_link.h).
+  const HRESULT ole = ::OleInitialize(nullptr);
 
   flutter::DartProject project(L"data");
   // Impeller, not Skia. With Skia the engine uploads and frees images on its
@@ -148,6 +151,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+  // Multi-window secondary processes leave links to the main window.
+  const bool secondary = IsSecondaryWindowLaunch(command_line_arguments);
+  if (!secondary) {
+    RegisterLinkProtocol();
+  }
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
@@ -159,6 +167,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // a11y_guard.cpp.
   InstallA11yGuard();
   FlutterWindow window(project);
+  window.set_accept_links(!secondary && SUCCEEDED(ole));
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"Simple Live N", origin, size)) {
@@ -183,6 +192,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // reopening the app right away cannot open the database. End the process here.
   ::TerminateProcess(::GetCurrentProcess(), EXIT_SUCCESS);
 
+  if (SUCCEEDED(ole)) {
+    ::OleUninitialize();
+  }
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }

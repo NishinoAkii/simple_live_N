@@ -31,6 +31,8 @@ import 'package:simple_live_app/services/chat_users/chat_user.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/chat_users/user_block_store.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_data.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 import 'package:simple_live_app/services/watch_time/watch_time_data.dart';
@@ -359,10 +361,10 @@ void main() {
     return response;
   }
 
-  test("只听 127.0.0.1，端口是系统随机给的；只收 10 种改动", () {
+  test("只听 127.0.0.1，端口是系统随机给的；只收 11 种改动", () {
     expect(server.address!.address, "127.0.0.1");
     expect(server.port, greaterThan(0));
-    expect(WindowChange.ops, hasLength(10));
+    expect(WindowChange.ops, hasLength(11));
   });
 
   test("每种改动都原样到了主窗口，按发出的顺序", () async {
@@ -382,6 +384,16 @@ void main() {
           siteId: "douyu", name: "超清", index: 1, cellular: false),
       const WatchTimeRecorded(_watchRoom, 1800000000, 1800000030, ended: true),
       const WatchTimeRemoved("douyu_1", 1800000040),
+      const FollowMetaChanged([
+        FollowMeta("douyu_1",
+            remark: "甲",
+            remarkAt: 5,
+            pinned: true,
+            pinnedAt: 6,
+            order: 1.5,
+            orderAt: 7),
+        FollowMeta("douyu_2", specialAt: 8),
+      ]),
     ];
     for (var c in changes) {
       expect(await l.send(c), isTrue, reason: c.op);
@@ -1261,6 +1273,45 @@ void main() {
       }
       expect(watch.room("douyu_1")!.runs, [1800000010, 1800000060]);
       expect(watch.room("douyu_1")!.userName, "甲");
+    });
+
+    test("关注的备注、置顶：副窗口里改的交给主窗口，按字段合并，旧的不盖掉新的", () async {
+      var now = 1800000000000;
+      var meta = Get.put(FollowMetaService(clock: () => now));
+      await meta.init();
+      becomeSecondary();
+      await meta.setRemark("douyu_1", "甲");
+      now += 10;
+      await meta.setPinned("douyu_1", true);
+      // 副窗口自己的快照里也记了
+      expect(meta.remarkOf("douyu_1"), "甲");
+      await _until(() => sink.changes.length == 2);
+      expect(sink.changes.map((e) => e.op),
+          [FollowMetaChanged.opName, FollowMetaChanged.opName]);
+
+      // 换成主窗口：主窗口在这之后改了备注，副窗口交来的旧备注不盖掉它
+      becomeMain();
+      await meta.importSync(const FollowMetaData().toJson(), replace: true);
+      expect(meta.of("douyu_1"), isNull);
+      now += 10;
+      await meta.setRemark("douyu_1", "乙");
+      var apply = AppWindowChangeSink();
+      for (var c in sink.changes) {
+        await apply.apply(c);
+      }
+      expect(meta.remarkOf("douyu_1"), "乙");
+      expect(meta.isPinned("douyu_1"), isTrue);
+
+      // 一次改很多个（整个重新编号）：分几次交，每次不超过上限
+      becomeSecondary();
+      sink.changes.clear();
+      await meta
+          .setOrders({for (var i = 0; i < 1200; i++) "douyu_$i": i.toDouble()});
+      await _until(() => sink.changes.length == 3);
+      expect(
+          [for (var c in sink.changes) (c as FollowMetaChanged).items.length],
+          [500, 500, 200]);
+      becomeMain();
     });
 
     /// 在主窗口那边存（这时不是副窗口，存的时候不会再往外发）

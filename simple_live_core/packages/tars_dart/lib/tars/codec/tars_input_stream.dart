@@ -282,7 +282,11 @@ class TarsInputStream {
           n = 0;
           break;
         case TarsStructType.BYTE:
+          // Tars 的 BYTE 是有符号的：写入方只把 -128…127 写成 BYTE，-1 要读回 -1
           n = br.readInt(1);
+          if (n > 127) {
+            n -= 256;
+          }
           break;
         case TarsStructType.SHORT:
           n = br.readInt(2);

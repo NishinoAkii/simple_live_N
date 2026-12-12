@@ -10,6 +10,7 @@ import 'package:simple_live_app/requests/sync_client_request.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/chat_users/chat_users_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_meta/follow_meta_service.dart';
 import 'package:simple_live_app/services/live_source_service.dart';
 import 'package:simple_live_app/services/sync_compat.dart';
 import 'package:simple_live_app/services/sync_service.dart';
@@ -57,6 +58,15 @@ class SyncDeviceController extends BaseController {
           overlay: overlay, ext: ext, js: ext);
       // 标签和关注必须同时同步
       await request.syncTag(client, dataT, overlay: overlay, ext: ext, js: ext);
+      // 备注、置顶、手动顺序和特别关注只发给支持的设备（本版本的新版）
+      var meta = FollowMetaService.maybe;
+      if (meta != null && info.features.contains(kSyncFeatureFollowMeta)) {
+        await request.syncFollowMeta(
+          client,
+          json.encode(meta.exportSync()),
+          overlay: overlay,
+        );
+      }
       SmartDialog.showToast("已同步关注列表和标签".t);
     } catch (e) {
       SmartDialog.showToast("同步失败：{e}".tf({"e": e}));

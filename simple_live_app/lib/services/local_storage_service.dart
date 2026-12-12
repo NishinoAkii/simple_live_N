@@ -210,6 +210,15 @@ class LocalStorageService extends GetxService {
   /// 播放器音量
   static const String kPlayerVolume = "PlayerVolume";
 
+  /// 音量增强的上限（100 关闭、150、200、300）。只在本机，不同步
+  static const String kPlayerVolumeBoost = "PlayerVolumeBoost";
+
+  /// 听直播时换成“仅音频”一档（默认开）
+  static const String kListenAudioOnly = "ListenAudioOnly";
+
+  /// 正在看直播时，外部链接直接切换直播间（默认开；关着时先问）
+  static const String kOpenLinkSwitchRoom = "OpenLinkSwitchRoom";
+
   /// 小窗隐藏弹幕
   static const String kPIPHideDanmu = "PIPHideDanmu";
 

@@ -77,6 +77,10 @@ import UserNotifications
     } else {
       GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     }
+    // 从外部打开直播间：本 App 的链接、快捷指令（OpenLink.swift）
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenLink") {
+      OpenLinkBridge.shared.attach(registrar: registrar)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NativeHttp") {
       NativeHttp.register(messenger: registrar.messenger())
     }
@@ -90,6 +94,10 @@ import UserNotifications
     // 录屏、复制截图（ScreenCapture.swift）
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ScreenCapture") {
       screenCapture = ScreenCaptureController(messenger: registrar.messenger())
+    }
+    // 更新：判断安装来源、导出安装包（IosInstall.swift）
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "IosInstall") {
+      IosInstall.register(messenger: registrar.messenger())
     }
   }
 
