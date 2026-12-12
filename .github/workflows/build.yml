@@ -18,11 +18,18 @@ name: Build
 #   a Douyu room", "PR #7: emote picker" or "Other: check the Flutter upgrade". It becomes the
 #   run name. Debug builds only upload workflow artifacts and never publish a Release.
 #
+# Adding packages to a published Release
+#   For a platform that failed when the Release was published: Run workflow, tick "attach",
+#   untick the other platforms and give the version title as the reason, e.g. "1.25.0 (12500)".
+#   The ticked packages go onto Release "v1.25.0" (a package of the same platform from another
+#   commit is replaced), SHA256SUMS.txt is written again for every file, and the other files,
+#   the notes and the tag stay as they are.
+#
 # The Windows 7 package has its own workflow (build_win7.yml).
 
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch'
-  && (inputs.release && inputs.reason || format('Debug build: {0}', inputs.reason))
+  && ((inputs.release || inputs.attach) && inputs.reason || format('Debug build: {0}', inputs.reason))
   || github.event.head_commit.message }}
 
 on:
@@ -34,6 +41,10 @@ on:
         required: true
       release:
         description: "Publish the Release (the reason must then be the version title, e.g. '1.25.0 (12500)')"
+        type: boolean
+        default: false
+      attach:
+        description: "Add the ticked packages to the Release of this version that is already published (the reason must then be the version title)"
         type: boolean
         default: false
       windows:
@@ -87,12 +98,14 @@ jobs:
       build: ${{ steps.v.outputs.build }}
       prefix: ${{ steps.v.outputs.prefix }}
       release: ${{ steps.v.outputs.release }}
+      attach: ${{ steps.v.outputs.attach }}
     steps:
       - uses: actions/checkout@v6
       - id: v
         env:
           COMMIT_TITLE: ${{ github.event.head_commit.message }}
           RELEASE_INPUT: ${{ inputs.release }}
+          ATTACH_INPUT: ${{ inputs.attach }}
           REASON: ${{ inputs.reason }}
         run: |
           line=$(sed -nE 's/^version:[[:space:]]*([0-9.]+)\+([0-9]+).*/\1 \2/p' simple_live_app/pubspec.yaml | head -1)
@@ -100,7 +113,22 @@ jobs:
           code=${line#* }
           sha=${GITHUB_SHA::7}
           title="$app ($code)"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$RELEASE_INPUT" = "true" ]; then
+          attach=false
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$RELEASE_INPUT" = "true" ] && [ "$ATTACH_INPUT" = "true" ]; then
+            echo "::error::tick either release or attach, not both"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$ATTACH_INPUT" = "true" ]; then
+            # packages for the Release of this version that is already published: named like a release
+            if [ "$REASON" != "$title" ]; then
+              echo "::error::attach needs the reason '$title' (got '$REASON')"
+              exit 1
+            fi
+            build="b${GITHUB_RUN_NUMBER}-${sha}"
+            prefix="simple_live_N-${app}-${code}-${sha}"
+            release=false
+            attach=true
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$RELEASE_INPUT" = "true" ]; then
             # a release started by hand: the reason and the commit title must both be the version
             head_title=$(git log -1 --format=%s)
             if [ "$REASON" != "$title" ] || [ "$head_title" != "$title" ]; then
@@ -127,8 +155,9 @@ jobs:
             echo "build=$build"
             echo "prefix=$prefix"
             echo "release=$release"
+            echo "attach=$attach"
           } >> "$GITHUB_OUTPUT"
-          echo "### simple_live_N $title, build $build (release: $release)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### simple_live_N $title, build $build (release: $release, attach: $attach)" >> "$GITHUB_STEP_SUMMARY"
 
   # Unit tests that do not touch the network
   test:
@@ -611,3 +640,84 @@ jobs:
           else
             gh release create "$tag" packages/* --title "$TITLE" --notes-file notes.md --target "$GITHUB_SHA"
           fi
+
+  # "attach" (started by hand): the ticked packages go onto the Release of this version that is
+  # already published. The notes, the tag and the other files stay; SHA256SUMS.txt is written again.
+  attach:
+    needs: [meta, test, windows, android, android_tv, ios, macos, linux]
+    if: >-
+      always() &&
+      needs.meta.outputs.attach == 'true' &&
+      needs.test.result == 'success' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Add the packages to the Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP: ${{ needs.meta.outputs.app }}
+          PREFIX: ${{ needs.meta.outputs.prefix }}
+        run: |
+          tag="v${APP}"
+          if ! gh release view "$tag" > /dev/null; then
+            echo "::error::Release $tag is not published, nothing to add to"
+            exit 1
+          fi
+          mkdir packages
+          for a in android android-tv ios macos linux; do
+            [ -d "artifacts/$a" ] && cp artifacts/$a/* packages/
+          done
+          if [ -d artifacts/windows-signed ]; then
+            cp artifacts/windows-signed/* packages/
+          elif [ -d artifacts/windows ]; then
+            cp artifacts/windows/* packages/
+          fi
+          if [ -d artifacts/windows-msix-signed ]; then
+            cp artifacts/windows-msix-signed/* packages/
+          fi
+          if [ -z "$(ls -A packages)" ]; then
+            echo "::error::no package was built"
+            exit 1
+          fi
+          ls -la packages
+          # a package of the same platform from another commit is replaced: names are
+          # <version prefix>-<7 hex commit>-<platform>; the Windows 7 zip has no commit and stays
+          base="${PREFIX%-*}"
+          gh release view "$tag" --json assets -q '.assets[].name' > old.txt
+          for f in packages/*; do
+            name="$(basename "$f")"
+            platform="${name#"$PREFIX"-}"
+            while read -r old; do
+              if [ "$old" != "$name" ] && [[ "$old" =~ ^"$base"-[0-9a-f]{7}-"$platform"$ ]]; then
+                echo "replacing $old"
+                gh release delete-asset "$tag" "$old" -y
+              fi
+            done < old.txt
+          done
+          gh release upload "$tag" packages/* --clobber
+          # SHA256SUMS.txt for every file now on the Release: GitHub's digest, or the file itself
+          # when there is no digest
+          gh api "repos/$GH_REPO/releases/tags/$tag" \
+            --jq '.assets[] | select(.name != "SHA256SUMS.txt") | [.name, (.digest // "")] | @tsv' \
+            | LC_ALL=C sort > assets.tsv
+          mkdir check
+          : > SHA256SUMS.txt
+          while IFS=$'\t' read -r name digest; do
+            if [[ "$digest" == sha256:* ]]; then
+              hash="${digest#sha256:}"
+            else
+              gh release download "$tag" --pattern "$name" --dir check --clobber
+              hash="$(sha256sum "check/$name" | cut -d' ' -f1)"
+            fi
+            printf '%s  %s\n' "$hash" "$name" >> SHA256SUMS.txt
+          done < assets.tsv
+          cat SHA256SUMS.txt
+          gh release upload "$tag" SHA256SUMS.txt --clobber

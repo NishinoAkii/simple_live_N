@@ -36,9 +36,10 @@ final class OpenLinkChannel: NSObject, FlutterAppLifecycleDelegate {
     registrar.addApplicationDelegate(self)
   }
 
-  /// 系统交来的链接（FlutterAppDelegate 的 application(_:open:) 转来）
+  /// 系统交来的链接（FlutterAppDelegate 的 application(_:open:) 转来）。
+  /// 协议里的 handleOpenURLs: 在 Swift 中的名字是 handleOpen(_:)
   @objc(handleOpenURLs:)
-  func handleOpenURLs(_ urls: [URL]) -> Bool {
+  func handleOpen(_ urls: [URL]) -> Bool {
     var handled = false
     for url in urls where url.scheme?.lowercased() == OpenLinkChannel.scheme {
       receive(url.absoluteString)
