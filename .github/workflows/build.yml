@@ -683,6 +683,13 @@ jobs:
           if [ -d artifacts/windows-msix-signed ]; then
             cp artifacts/windows-msix-signed/* packages/
           fi
+          # a run with only one artifact gets its files straight into artifacts/, without the
+          # folder named after the artifact
+          for f in artifacts/*; do
+            if [ -f "$f" ]; then
+              cp "$f" packages/
+            fi
+          done
           if [ -z "$(ls -A packages)" ]; then
             echo "::error::no package was built"
             exit 1
